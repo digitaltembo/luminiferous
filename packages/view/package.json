@@ -1,0 +1,45 @@
+{
+  "name": "@luminiferous/view",
+  "version": "0.1.0",
+  "description": "View point clouds, photo reconstructions, panoramas, photospheres and Gaussian splats in the browser",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./terrain": {
+      "types": "./dist/terrain/index.d.ts",
+      "default": "./dist/terrain/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "cdn",
+    "src"
+  ],
+  "sideEffects": false,
+  "peerDependencies": {
+    "three": ">=0.188.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/digitaltembo/luminiferous.git",
+    "directory": "packages/view"
+  },
+  "homepage": "https://luminiferous.nhawk.in",
+  "keywords": [
+    "point-cloud",
+    "panorama",
+    "photosphere",
+    "gaussian-splatting",
+    "webgpu",
+    "viewer",
+    "three",
+    "terrain"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

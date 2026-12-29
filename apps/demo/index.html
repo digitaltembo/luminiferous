@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luminiferous</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<main id="stage"></main>
+<section id="welcome">
+  <h1>Luminiferous</h1>
+  <p>Everything runs on this computer; your files are not uploaded. Choose below, or drop files anywhere.</p>
+  <div class="choices">
+    <div>
+      <button id="choose-build" class="primary">Build from photos</button>
+      <p class="hint">Turns sharp, overlapping photos of one place into a scene you can walk through.</p>
+    </div>
+    <div>
+      <button id="choose-hike" class="primary">Map a hike</button>
+      <p class="hint">Places photos with GPS on 3D terrain, each day as its own route. Map servers learn the area, but your photos stay here.</p>
+      <details>
+        <summary>Map options</summary>
+        <label>Extent <select id="hike-radius"><option value="10">10 km</option><option value="30" selected>30 km</option><option value="60">60 km</option></select></label>
+        <label>Detail near photos <select id="hike-zoom"><option value="15">Low</option><option value="16" selected>Medium</option><option value="17">High</option></select></label>
+        <label><input type="checkbox" id="hike-pictures"> Aerial pictures (much larger)</label>
+      </details>
+    </div>
+    <div>
+      <button id="choose-view" class="primary">View a file</button>
+      <p class="hint">Opens hikes (.zip), .lum, .ply, .splat, .ksplat, .spz, COLMAP models, panoramas and photospheres.</p>
+    </div>
+  </div>
+</section>
+<section id="progress" hidden aria-live="polite">
+  <span id="stage-name"></span>
+  <progress id="bar" max="1" value="0"></progress>
+  <button id="cancel">Cancel</button>
+</section>
+<nav id="tools" hidden>
+  <button id="open">Open…</button>
+  <span id="photo-tools">
+    <button id="previous" aria-label="Photo to the left">←</button>
+    <span id="caption"></span>
+    <button id="next" aria-label="Photo to the right">→</button>
+    <button id="overview">Overview</button>
+    <label><input type="checkbox" id="cameras" checked> Cameras</label>
+    <label id="sparse-label"><input type="checkbox" id="sparse"> Sparse only</label>
+  </span>
+  <span id="terrain-tools" hidden>
+    <label><input type="checkbox" id="trails" checked> Trails</label>
+    <label><input type="checkbox" id="names" checked> Names</label>
+    <label id="photo-strength" hidden>Photo <input type="range" id="strength" min="0" max="1" step="0.01" value="1"></label>
+    <button id="edit" title="Correct where photos were taken and how they point">Edit photos</button>
+    <button id="add-hike" title="Show photos of another hike on the same map">Add a hike…</button>
+    <span id="probe"></span>
+  </span>
+  <button id="denoise" aria-pressed="false" title="Hide stray points that are not part of a surface">De-noise</button>
+  <label id="size-label">Point size <input type="range" id="size" min="-2" max="2" step="0.1" value="0"></label>
+  <select id="save" aria-label="Save as"><option value="">Save as…</option><option value="lum">Scene with photos (.lum)</option><option value="ply">Point cloud (.ply)</option><option value="colmap">COLMAP model (.txt)</option><option value="hike">Website of this hike (.zip)</option></select>
+</nav>
+<ul id="hikes" aria-label="Hikes" hidden></ul>
+<p id="credits" hidden></p>
+<p id="message" role="status" hidden></p>
+<input type="file" id="files" multiple hidden>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

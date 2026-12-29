@@ -1,0 +1,49 @@
+{
+  "name": "@luminiferous/terrain",
+  "version": "0.1.0",
+  "description": "Turn geotagged hike photos into a 3D terrain map with every photo in its place, as static files",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "luminiferous-terrain": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./site/*": "./site/*"
+  },
+  "files": [
+    "dist",
+    "cdn",
+    "site",
+    "src"
+  ],
+  "dependencies": {
+    "@luminiferous/view": "^0.1.0",
+    "sharp": "^0.35.6"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/digitaltembo/luminiferous.git",
+    "directory": "packages/terrain"
+  },
+  "homepage": "https://luminiferous.nhawk.in",
+  "keywords": [
+    "terrain",
+    "hiking",
+    "photos",
+    "gps",
+    "exif",
+    "3d-map",
+    "static-site"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

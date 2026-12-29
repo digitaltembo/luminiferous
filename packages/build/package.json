@@ -1,0 +1,35 @@
+{
+  "name": "@luminiferous/build",
+  "version": "0.1.0",
+  "description": "Photogrammetry in the browser: turn overlapping photos into camera poses and point clouds, accelerated by WebGPU",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./worker": "./dist/worker.js"
+  },
+  "files": [
+    "dist",
+    "cdn",
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/digitaltembo/luminiferous.git",
+    "directory": "packages/build"
+  },
+  "homepage": "https://luminiferous.nhawk.in",
+  "keywords": [
+    "photogrammetry",
+    "structure-from-motion",
+    "point-cloud",
+    "webgpu",
+    "photosynth"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

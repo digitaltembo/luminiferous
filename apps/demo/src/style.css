@@ -1,0 +1,38 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #e8eaee; background: #14161a; }
+body { margin: 0; height: 100dvh; overflow: hidden; }
+[hidden] { display: none !important; }
+#stage { position: fixed; inset: 0; }
+#welcome { position: fixed; inset: 0; display: grid; place-content: center; justify-items: start; gap: 14px; padding: 24px; max-width: 48rem; margin: auto; }
+h1 { margin: 0; font-size: 2.2rem; font-weight: 600; letter-spacing: -0.02em; }
+#welcome p { margin: 0; }
+.hint { color: #9aa1ad; font-size: 0.9rem; }
+button, select { font: inherit; color: inherit; background: #2a2e36; border: 1px solid #414753; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+button:hover, select:hover { background: #353a44; }
+:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+button[aria-pressed='true'] { background: #3767c4; border-color: #3767c4; }
+button:disabled { opacity: 0.6; cursor: progress; }
+.primary { background: #3767c4; border-color: #3767c4; padding: 9px 18px; }
+.primary:hover { background: #4677d6; }
+#tools, #progress, #message { position: fixed; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 8px 12px; background: #1c1f25e6; border: 1px solid #343944; border-radius: 10px; }
+#tools { bottom: 16px; width: max-content; max-width: calc(100vw - 48px); }
+#photo-tools { display: contents; }
+#progress { top: 16px; }
+#message { top: 16px; margin: 0; max-width: min(36rem, 90vw); }
+#save { width: 7.5rem; }
+#size { width: 90px; }
+#caption { min-width: 6rem; text-align: center; font-variant-numeric: tabular-nums; }
+label { display: inline-flex; align-items: center; gap: 6px; }
+body.dragging::after { content: ''; position: fixed; inset: 12px; border: 2px dashed #8ab4ff; border-radius: 12px; pointer-events: none; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 24px; width: 100%; }
+.choices > div { display: grid; gap: 10px; align-content: start; justify-items: start; }
+#terrain-tools { display: contents; }
+#probe { min-width: 15rem; font-variant-numeric: tabular-nums; color: #b9c0cc; }
+#credits { position: fixed; right: 0; bottom: 0; margin: 0; padding: 1px 8px; font-size: 0.72rem; background: #14161aaa; display: flex; gap: 8px; }
+#credits a { color: #d5dae2; }
+#hikes { position: fixed; top: 16px; left: 16px; margin: 0; padding: 8px; list-style: none; display: grid; gap: 6px; max-height: 50vh; overflow: auto; background: #1c1f25e0; border-radius: 10px; }
+#hikes li { display: flex; align-items: center; gap: 8px; }
+#hikes button { flex: 1; padding: 2px 10px; text-align: left; }
+details { font-size: 0.9rem; }
+details[open] { display: grid; gap: 8px; }
+summary { cursor: pointer; color: #9aa1ad; }
+details label { display: flex; margin-top: 8px; }

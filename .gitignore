@@ -1,0 +1,7 @@
+node_modules
+dist
+/packages/*/cdn
+*.tsbuildinfo
+.data
+.out
+/packages/terrain/site
