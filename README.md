@@ -1,26 +1,12 @@
-# Luminiferous
+# Luminiferous 
 
-Photogrammetry and 3D photo viewing in the browser, in TypeScript. In the spirit of Photosynth: drop in overlapping photos, get a scene you can walk through. Photos never leave the computer.
+Three interrelated Typescript libraries for playing with Light and Space.
 
-| Package | What it does | Runtime dependencies |
-|---|---|---|
-| [`@luminiferous/build`](packages/build) | Photos → camera poses, sparse and dense point clouds | none |
-| [`@luminiferous/terrain`](packages/terrain) | Geotagged hike photos → a 3D terrain map with each photo in place, as a static website | `sharp` (Node only), `view` |
-| [`@luminiferous/view`](packages/view) | Shows point clouds, photo scenes, terrain, panoramas, photospheres, Gaussian splats | `three` |
+1. @luminiferous/build - a reimplementation of the classic Photosynth application for doing some in-browser photogrammetry
+2. @luminiferous/terrain - a bit of an inverse of Photosynth; gathering terrain infromation and whatever GPS metadata we can use, place photos in a 3d terrain map. Specifically inspired by a handful of hikes across a valley in Switzerland, where I could see where I had been on separate days.
+3. @luminiferous/view - a library that ideally can take and display 3d photos/pointclouds/paths/panoramas/photospheres/whatever I throw at it
 
-`build` and `view` are independent and meet at the [`.lum` file format](docs/lum-format.md), or in memory. `terrain` writes the [terrain format](docs/terrain-format.md).
-
-```ts
-import { reconstruct, toLum } from '@luminiferous/build';
-import { PhotoSceneLayer, Viewer } from '@luminiferous/view';
-
-const { reconstructions } = await reconstruct(fileInput.files, { onProgress: console.log });
-const viewer = await Viewer.create(document.querySelector('#stage'));
-viewer.add(PhotoSceneLayer.fromReconstruction(reconstructions[0]));
-const file = toLum(reconstructions[0]); // save it; viewer.load(file) opens it later
-```
-
-## From a CDN, without installing
+## Usage from a CDN, without installing
 
 The packages ship self-contained bundles:
 
