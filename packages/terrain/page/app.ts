@@ -21,12 +21,16 @@ try {
   element('next').onclick = () => void terrain.step('right');
   element('overview').onclick = () => { if (terrain.currentPhoto >= 0) terrain.leave(); else void viewer.resetView(); };
   element('trails').onchange = (event) => { terrain.showTrails = (event.target as HTMLInputElement).checked; };
+  element('trails-name').textContent = manifest.streets ? 'Streets' : 'Trails';
+  element('buildings-label').hidden = !terrain.hasBuildings;
+  element('buildings').onchange = (event) => { terrain.showBuildings = (event.target as HTMLInputElement).checked; };
   element('names').onchange = (event) => { terrain.showNames = (event.target as HTMLInputElement).checked; };
   element('strength').oninput = (event) => { terrain.photoOpacity = Number((event.target as HTMLInputElement).value); };
   viewer.on('viewchange', () => {
     syncHikes(element('hikes'), terrain);
     element<HTMLInputElement>('trails').checked = terrain.showTrails;
     element<HTMLInputElement>('names').checked = terrain.showNames;
+    element<HTMLInputElement>('buildings').checked = terrain.showBuildings;
     element<HTMLInputElement>('strength').value = String(terrain.photoOpacity);
   });
   viewer.add(terrain);

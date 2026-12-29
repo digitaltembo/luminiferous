@@ -23,6 +23,18 @@ npx @luminiferous/terrain day1 day2 day3 --out alps
 npx @luminiferous/terrain day4 --with alps --out alps-and-more    # add to an earlier export, without matching its photos again
 ```
 
+### Towns and other trips
+
+```sh
+npx @luminiferous/terrain city-walk --out town --streets --buildings
+```
+
+`--streets` draws streets, which routes then follow like trails. `--buildings` adds those within 400 m of the way, as plain blocks. Where OpenStreetMap does not say how high one is, it is guessed from its kind and its neighbours.
+
+Photos of things right in front of the camera, such as a statue or a meal, stand on the map as upright cards. They are recognised by the focus distance that many cameras record, unless the landscape in them can be matched. In "Edit photos", tick or untick "Close-up" to change that.
+
+Without mountains in view there is little to match, so most photos in towns point where the phone's compass says.
+
 ### Size and detail
 
 By default the terrain extends 30 km from the photos and is drawn as a shaded map with contour lines. For 15 photos that is about 18 MB, of which 13 MB are the photos.
@@ -44,6 +56,10 @@ Photos drawn in yellow could not be matched to the terrain. Exported sites only 
 ### Sharing a view
 
 The address of an exported site follows what is on view, so copy it to share exactly that: `#64` is the 64th photo, `#64,302h,-7p,40f` turned to another direction, `#46.71728,8.17546,893,302h,-7p,1200d` a place in the air, and `x2.t` at the end hides the second hike and the trails.
+
+### Adding aerial pictures later
+
+Press "Aerial pictures" in the demo while a map is open to add or remove them, or use `--with alps --pictures --out alps` on the command line. From code, use `addPictures` and `removePictures`.
 
 **The published site shows where you were and when.** Photos are re-encoded without their metadata, but positions and times are in `terrain.json`.
 
@@ -82,16 +98,16 @@ import { sharpCodec } from '@luminiferous/terrain/node';
 const result = await buildTerrain([{ name, bytes }], sharpCodec);
 ```
 
-The options `radius`, `maxZoom`, `areas` and `pictures` control size and detail like those of the command line.
+The options `streets`, `buildings`, `radius`, `maxZoom`, `areas` and `pictures` control size and detail like those of the command line.
 
 `files` maps paths to contents, as described in [the terrain format](../../docs/terrain-format.md). The page that shows them is in `@luminiferous/terrain/site/`; the command-line tool adds it for you.
 
-## Where the map comes from
+## Data sources and credits
 
-- **Terrain and aerial pictures:** [Mapterhorn](https://mapterhorn.com), which combines open data from many countries. Detail varies: Switzerland has 0.5 m terrain, much of the world 30 m.
-- **Trails and names:** [OpenStreetMap](https://www.openstreetmap.org/copyright), through the public [Overpass](https://overpass-api.de) server.
+- **Terrain heights and aerial pictures:** © [Mapterhorn](https://mapterhorn.com/attribution), which combines open data from many national surveys and satellites. Its attribution page names them all. Detail varies by place.
+- **Trails, streets, buildings, water and names:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [ODbL](https://opendatacommons.org/licenses/odbl/), fetched through the public [Overpass API](https://overpass-api.de).
 
-These servers see which area you ask for, but not your photos. Both must be credited, which the page does; keep that if you make your own. Choose other sources with the `heights`, `pictures`, `attribution` and `overpass` options.
+These servers see which area you ask for, but not your photos. With `--buildings`, Overpass is also sent the places where they were taken, to within about 10 m. Mapterhorn and OpenStreetMap must be credited wherever a map is shown, which the exported page does; keep that if you make your own. Choose other sources with the `heights`, `pictures`, `attribution` and `overpass` options.
 
 ## License
 

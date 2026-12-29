@@ -6,10 +6,11 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { buildTerrain, type TerrainExport, type TerrainOptions } from './build.ts';
+import { buildTerrain, BUILDINGS_PATH, type TerrainExport, type TerrainOptions } from './build.ts';
 import { download, maxAge } from './download.ts';
 import { sharpCodec } from './sharp-codec.ts';
 import { mergeTerrains, readTerrain } from './merge.ts';
+import { addPictures } from './pictures.ts';
 import { toZip } from './zip.ts';
 
 const USAGE = `Usage: luminiferous-terrain <folder or photos…> [options]
@@ -21,7 +22,10 @@ Within a single folder, each day is a hike.
       --zip             Also write <folder>.zip
       --with <folder>   Also show the hikes of an earlier export; can be repeated
       --title <text>    Title of the page (default: the date, or the number of hikes)
-      --pictures        Drape aerial pictures over the terrain (several times larger)
+      --pictures        Drape aerial pictures over the terrain (several times larger),
+                        also over that of --with
+      --streets         Show streets, and let routes follow them
+      --buildings       Show the buildings along the way
       --radius <km>     How far the terrain extends from the photos (default: 30)
       --max-zoom <n>    Finest map tiles, around the photos (default: 16)
       --detail=<latitude,longitude,km,zoom>
@@ -83,7 +87,7 @@ async function main() {
     allowPositionals: true,
     options: {
       out: { type: 'string', short: 'o', default: 'terrain' }, zip: { type: 'boolean' }, title: { type: 'string' }, with: { type: 'string', multiple: true }, 'max-zoom': { type: 'string' }, radius: { type: 'string' },
-      pictures: { type: 'boolean' }, detail: { type: 'string', multiple: true }, 'photo-size': { type: 'string' }, 'no-map': { type: 'boolean' }, 'no-site': { type: 'boolean' }, cache: { type: 'string' }, 'no-cache': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      pictures: { type: 'boolean' }, streets: { type: 'boolean' }, buildings: { type: 'boolean' }, detail: { type: 'string', multiple: true }, 'photo-size': { type: 'string' }, 'no-map': { type: 'boolean' }, 'no-site': { type: 'boolean' }, cache: { type: 'string' }, 'no-cache': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help || !(positionals.length || values.with)) { console.log(USAGE); return; }
@@ -110,10 +114,14 @@ async function main() {
   const parts = await Promise.all((values.with ?? []).map(openExport)), names = hikeNames(photos);
   if (photos.length) parts.push(nameAfterFolder(photos, await buildTerrain(photos.map((file, index) => ({ name: basename(file), bytes: new Uint8Array(readFileSync(file)), hike: names[index] })), sharpCodec, {
     coarsestZoom: parts[0]?.manifest.tiles[0][0],
-    title: values.title, maxZoom: number('max-zoom'), areas, pictures: values.pictures, radius: radius && radius * 1000, photoSize: number('photo-size'), ...(values['no-map'] && { overpass: null }), ...(!values['no-cache'] && { fetchBytes: cached(values.cache ?? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'luminiferous-terrain')) }),
+    title: values.title, maxZoom: number('max-zoom'), areas, pictures: values.pictures, streets: values.streets, buildings: values.buildings, radius: radius && radius * 1000, photoSize: number('photo-size'), ...(values['no-map'] && { overpass: null }), ...(!values['no-cache'] && { fetchBytes: cached(values.cache ?? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'luminiferous-terrain')) }),
     onProgress: ({ stage, done, total }) => status(`${stage} ${done}/${total}`), onWarning: (message) => { status(''); console.warn(message); },
   })));
-  const { manifest, files } = parts.length > 1 ? mergeTerrains(parts, values.title) : parts[0];
+  const cache = values['no-cache'] ? undefined : cached(values.cache ?? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'luminiferous-terrain'));
+  let result = parts.length > 1 ? mergeTerrains(parts, values.title) : parts[0];
+  // Hikes of earlier exports may have come without.
+  if (values.pictures && values.with) result = await addPictures(result, { fetchBytes: cache, onProgress: (done, total) => status(`pictures ${done}/${total}`) });
+  const { manifest, files } = result;
   status('');
   if (!values['no-site']) {
     const site = fileURLToPath(new URL('../site', import.meta.url));
@@ -122,6 +130,7 @@ async function main() {
 
   // Remove tiles and photos of an earlier build that this one does not have.
   for (const folder of FOLDERS) if (existsSync(join(out, folder))) for (const file of listFiles(join(out, folder))) if (!files.has(relative(out, file).split(sep).join('/'))) rmSync(file);
+  if (!files.has(BUILDINGS_PATH)) rmSync(join(out, BUILDINGS_PATH), { force: true });
   for (const [path, bytes] of files) {
     mkdirSync(dirname(join(out, path)), { recursive: true });
     writeFileSync(join(out, path), bytes);

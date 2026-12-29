@@ -6,6 +6,7 @@ A folder, or a zip archive of it, written by `@luminiferous/terrain` and shown b
 terrain.json                    everything but the tiles and photos
 heights/{z}/{x}/{y}.bin         ground heights
 imagery/{z}/{x}/{y}.webp        aerial pictures, 512 × 512 (optional; extension: imageType)
+buildings.json                  buildings (optional)
 photos/001.jpg, 001-small.jpg   photos and thumbnails, upright
 index.html, app.js, _headers    the page (optional)
 ```
@@ -23,6 +24,8 @@ index.html, app.js, _headers    the page (optional)
 | `photos` | See below, in the order taken, one hike after the other |
 | `trails` | Lines as flat arrays of longitude, latitude, height |
 | `water` | Optional. `areas`: lakes, each a list of closed rings, where those inside others are islands. `rivers`: lines. Both as flat arrays of longitude and latitude. Coloured where there are no aerial pictures |
+| `streets` | Optional. `main` and `side`, each a list of lines like `trails` |
+| `buildings` | Optional. Path of a file with a list of `{ ground, height, rings }`: the lowest ground at the walls in metres above sea level, the height from there to the roof, and flat arrays of longitude and latitude for the outline and any courtyards |
 | `places` | `{ name, kind, lon, lat, height, rank }`; rank 0 is the most important |
 | `attribution` | `{ text, url }`, to be shown with the map |
 
@@ -33,6 +36,7 @@ Each photo has `name`, `hike` (index into `hikes`), `image`, `thumbnail`, `lon`,
 - `orientation`: `heading` clockwise from north, `pitch` up, `roll` clockwise as seen by the photographer.
 - `lens`: `projection` and `aspect` (width / height). For `perspective`, `focal` is the focal length over the picture's width. For `equirectangular`, `width` and `height` are the angles covered and `top` is the angle of the upper edge above the horizon.
 - `directionFrom`: `terrain` when matched to the landscape, `manual` when corrected by hand, else `compass` or `none`.
+- `closeUp`: true for something right in front of the camera. It is shown as a card instead of over the terrain.
 - `moved`: true when the recorded position did not fit and another was found.
 
 ## Height tiles

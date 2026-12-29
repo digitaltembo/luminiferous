@@ -10,7 +10,7 @@ export type { PanoramaImage, PanoramaShape } from './layers/panorama.ts';
 export { SplatLayer } from './layers/splats.ts';
 export { TerrainLayer } from './layers/terrain.ts';
 export type { ReadFile } from './layers/terrain-tiles.ts';
-export type { TerrainManifest, TerrainPhoto, TerrainPlace } from './terrain/format.ts';
+export type { TerrainBuilding, TerrainManifest, TerrainPhoto, TerrainPlace } from './terrain/format.ts';
 export { builtInFormats } from './formats/index.ts';
 export { parsePlyCloud } from './formats/ply.ts';
 export { parseLum } from './formats/lum.ts';

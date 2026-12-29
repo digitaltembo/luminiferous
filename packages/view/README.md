@@ -33,7 +33,7 @@ viewer.link;            // '64', or '46.71728,8.17546,893,302h,-7p,1200d'
 await viewer.openLink('64');
 ```
 
-The camera, hidden cameras, trails, names and hikes, and the strength of a photo are included. `src/link.ts` describes the format. Links to photos go by number, so they change if photos are added before them.
+The camera, hidden cameras, trails, names, buildings and hikes, and the strength of a photo are included. `src/link.ts` describes the format. Links to photos go by number, so they change if photos are added before them.
 
 ## Large point clouds
 

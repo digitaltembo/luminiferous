@@ -23,6 +23,8 @@ export interface TerrainPhoto extends LonLat {
   time?: string;
   /** How the direction is known: from matching the picture to the terrain, from the compass, by hand, or not at all. */
   directionFrom: 'terrain' | 'compass' | 'manual' | 'none';
+  /** Shows something right in front of the camera rather than the landscape, so it stands on the map as a card. */
+  closeUp?: true;
   /** The position in the file did not fit; this one was worked out from the picture or the photos around it. */
   moved?: boolean;
 }
@@ -43,6 +45,18 @@ export interface TerrainWater {
   /** Each area is made of closed rings; those inside others are islands. */
   areas: number[][][];
   rivers: number[][];
+}
+
+export interface TerrainStreets { main: Line[]; side: Line[] }
+
+/** The contents of the file that `buildings` names. */
+export interface TerrainBuilding {
+  /** Lowest ground at its walls, in metres above sea level. */
+  ground: number;
+  /** From there to the roof. */
+  height: number;
+  /** Flat arrays of longitude and latitude, without the first point again at the end: the outline, then any courtyards. */
+  rings: number[][];
 }
 
 export interface TerrainHike {
@@ -68,6 +82,9 @@ export interface TerrainManifest {
   photos: TerrainPhoto[];
   trails: Line[];
   water?: TerrainWater;
+  streets?: TerrainStreets;
+  /** Path of the file with the buildings, if there are any. */
+  buildings?: string;
   places: TerrainPlace[];
   attribution: { text: string; url: string }[];
 }

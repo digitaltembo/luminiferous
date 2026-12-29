@@ -1,11 +1,12 @@
 /** Joins exports, so that hikes can be added to a map without matching their photos again. */
-import { heightsPath, picturePath, type TerrainManifest, type TerrainPhoto, type TileEntry } from '@luminiferous/view/terrain';
-import { titleOf, type TerrainExport } from './build.ts';
+import { heightsPath, picturePath, type TerrainBuilding, type TerrainManifest, type TerrainPhoto, type TileEntry } from '@luminiferous/view/terrain';
+import { BUILDINGS_PATH, titleOf, type TerrainExport } from './build.ts';
 import { centerOf } from './tiles.ts';
 
 /** All the files of an open terrain, for example `readTerrain(layer.manifest, layer.read)` with a `TerrainLayer`. */
 export async function readTerrain(manifest: TerrainManifest, read: (path: string) => Promise<Blob>): Promise<TerrainExport> {
   const paths = new Set<string>(manifest.photos.flatMap(({ image, thumbnail }) => [image, thumbnail]));
+  if (manifest.buildings) paths.add(manifest.buildings);
   for (const [zoom, x, y, , , picture] of manifest.tiles) {
     paths.add(heightsPath(zoom, x, y));
     if (picture >= 0) paths.add(picturePath(picture, x >> (zoom - picture), y >> (zoom - picture), manifest.imageType));
@@ -52,11 +53,16 @@ export function mergeTerrains(parts: TerrainExport[], title?: string): TerrainEx
   }
 
   const once = <Item>(items: Item[], keyOf: (item: Item) => string) => [...new Map(items.map((item) => [keyOf(item), item])).values()];
-  const described = hikes.map(({ hike }) => hike);
+  const described = hikes.map(({ hike }) => hike), sameLine = (line: number[]) => [line.length, ...line.slice(0, 2), ...line.slice(-3, -1)].join();
+  const buildings = once(parts.flatMap(({ manifest, files: contents }) => (manifest.buildings ? JSON.parse(new TextDecoder().decode(contents.get(manifest.buildings))) as TerrainBuilding[] : [])), ({ rings }) => rings[0].slice(0, 6).join());
+  if (buildings.length) files.set(BUILDINGS_PATH, new TextEncoder().encode(JSON.stringify(buildings)));
+  const streets = manifests.flatMap((manifest) => manifest.streets ?? []);
   const manifest: TerrainManifest = {
-    ...first, title: title ?? titleOf(described), origin: centerOf(photos), imageType, hikes: described, photos,
+    ...first, title: title ?? titleOf(described, manifests.some((manifest) => manifest.streets)), origin: centerOf(photos), imageType, hikes: described, photos,
     tiles: [...tiles.values()].sort((a, b) => a[0] - b[0] || a[2] - b[2] || a[1] - b[1]),
-    trails: once(manifests.flatMap(({ trails }) => trails), (line) => [line.length, ...line.slice(0, 2), ...line.slice(-3, -1)].join()),
+    trails: once(manifests.flatMap(({ trails }) => trails), sameLine),
+    streets: streets.length ? { main: once(streets.flatMap(({ main }) => main), sameLine), side: once(streets.flatMap(({ side }) => side), sameLine) } : undefined,
+    buildings: buildings.length ? BUILDINGS_PATH : undefined,
     water: {
       areas: once(manifests.flatMap(({ water }) => water?.areas ?? []), ([ring]) => ring.join()),
       rivers: once(manifests.flatMap(({ water }) => water?.rivers ?? []), (line) => line.join()),

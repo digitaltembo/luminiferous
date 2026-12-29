@@ -27,6 +27,10 @@ The packages ship self-contained bundles:
 
 unpkg works the same way: `https://unpkg.com/@luminiferous/view@0.1/cdn/index.js`. Use the full path: the worker is looked up next to it.
 
+## Data credits
+
+The maps of `@luminiferous/terrain` are made from open data: terrain and aerial pictures © [Mapterhorn](https://mapterhorn.com/attribution), and trails, streets, buildings, water and names © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), through the [Overpass API](https://overpass-api.de). [Full list](packages/terrain/README.md#data-sources-and-credits).
+
 ## License
 
 [MIT](LICENSE). The CDN bundle of `@luminiferous/view` includes three.js and other libraries; their notices are in `cdn/LICENSES.txt`.

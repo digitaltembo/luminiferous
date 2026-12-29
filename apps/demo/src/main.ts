@@ -1,5 +1,5 @@
 import { findNoise, reconstruct, removePoints, toColmap, toLum, toPly, type Reconstruction, type Stage } from '@luminiferous/build';
-import { buildTerrainInWorker, mergeTerrains, readTerrain, toZip, type TerrainExport, type TerrainStage } from '@luminiferous/terrain';
+import { addPictures, buildTerrainInWorker, mergeTerrains, removePictures, readTerrain, toZip, type TerrainExport, type TerrainStage } from '@luminiferous/terrain';
 import sitePage from '@luminiferous/terrain/site/index.html?raw';
 import siteHeaders from '@luminiferous/terrain/site/_headers?raw';
 import siteLicenses from '@luminiferous/terrain/site/LICENSES.txt?raw';
@@ -56,14 +56,17 @@ function show(layer: Layer) {
   element('probe').textContent = '';
   element('sparse-label').hidden = !scene || scene.clouds.length < 2;
   element('size-label').hidden = clouds.length === 0;
-  for (const id of ['open', 'edit', 'add-hike']) element(id).hidden = address !== null;
+  element('aerial').ariaPressed = String(terrain !== null && hasPictures(terrain));
+  for (const id of ['open', 'edit', 'add-hike', 'aerial']) element(id).hidden = address !== null;
   element('save').hidden = address !== null || (current === null && !terrain);
   for (const option of element<HTMLSelectElement>('save').options) option.hidden = option.value !== '' && (option.value === 'hike') !== Boolean(terrain);
   element<HTMLInputElement>('size').value = '0';
   element<HTMLInputElement>('cameras').checked = true;
   element<HTMLInputElement>('sparse').checked = false;
   element('caption').textContent = scene || terrain ? `${(scene ?? terrain)!.photoCount} photos` : '';
-  for (const id of ['trails', 'names']) element<HTMLInputElement>(id).checked = true;
+  element('trails-name').textContent = terrain?.manifest.streets ? 'Streets' : 'Trails';
+  element('buildings-label').hidden = !terrain?.hasBuildings;
+  for (const id of ['trails', 'names', 'buildings']) element<HTMLInputElement>(id).checked = true;
   element<HTMLInputElement>('strength').value = '1';
 }
 
@@ -106,6 +109,8 @@ async function mapHike(files: File[], onto?: TerrainLayer) {
       radius: Number(element<HTMLSelectElement>('hike-radius').value) * 1000,
       maxZoom: Number(element<HTMLSelectElement>('hike-zoom').value),
       pictures: element<HTMLInputElement>('hike-pictures').checked,
+      streets: element<HTMLInputElement>('hike-streets').checked,
+      buildings: element<HTMLInputElement>('hike-buildings').checked,
       signal: controller.signal,
       onProgress({ stage, done, total }) {
         element('stage-name').textContent = `${HIKE_STAGES[stage]} ${done}/${total}`;
@@ -136,6 +141,38 @@ async function exportOf(layer: TerrainLayer): Promise<TerrainExport> {
   hike ??= await readTerrain(layer.manifest, layer.read);
   hike.files.set('terrain.json', new TextEncoder().encode(JSON.stringify(layer.manifest)));
   return hike;
+}
+
+const hasPictures = ({ manifest }: TerrainLayer) => manifest.tiles.some((tile) => tile[5] >= 0);
+
+/** Adds aerial pictures to the map on show or takes them away, without touching photos, corrections or the view. */
+async function toggleAerial(layer: TerrainLayer) {
+  job?.abort();
+  const controller = job = new AbortController(), adding = !hasPictures(layer);
+  element('progress').hidden = false;
+  element('stage-name').textContent = 'Reading the map';
+  element<HTMLProgressElement>('bar').value = 0;
+  try {
+    const before = await exportOf(layer);
+    const after = adding ? await addPictures(before, { signal: controller.signal, onProgress(done, total) {
+      element('stage-name').textContent = `Loading aerial pictures ${done}/${total}`;
+      element<HTMLProgressElement>('bar').value = done / total;
+    } }) : removePictures(before);
+    controller.signal.throwIfAborted();
+    if (terrainLayer() !== layer) return;
+    const { tiles, imageType } = after.manifest;
+    if (adding && !tiles.some((tile) => tile[5] >= 0)) throw new Error('There are no aerial pictures of this area.');
+    hike = { manifest: layer.manifest, files: after.files };
+    layer.setTiles(tiles, imageType, async (path) => new Blob([after.files.get(path) as Uint8Array<ArrayBuffer>]));
+    element('aerial').ariaPressed = String(adding);
+    say(`The map is now ${([...after.files.values()].reduce((sum, bytes) => sum + bytes.length, 0) / 1e6).toFixed(0)} MB to save.`);
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return;
+    console.error(error);
+    say((error as Error).message);
+  } finally {
+    if (job === controller) { job = null; element('progress').hidden = true; }
+  }
 }
 
 async function saveHike(layer: TerrainLayer) {
@@ -235,6 +272,7 @@ function choose(mode: Mode) {
 }
 element('choose-build').onclick = () => choose('build');
 element('choose-hike').onclick = () => choose('hike');
+element('aerial').onclick = () => { const terrain = terrainLayer(); if (terrain) void toggleAerial(terrain); };
 element('add-hike').onclick = () => choose('add-hike');
 element('choose-view').onclick = () => choose('view');
 element('open').onclick = () => choose('auto');
@@ -261,6 +299,7 @@ element('save').onchange = (event) => {
 };
 element('trails').onchange = (event) => { const terrain = terrainLayer(); if (terrain) terrain.showTrails = (event.target as HTMLInputElement).checked; };
 element('names').onchange = (event) => { const terrain = terrainLayer(); if (terrain) terrain.showNames = (event.target as HTMLInputElement).checked; };
+element('buildings').onchange = (event) => { const terrain = terrainLayer(); if (terrain) terrain.showBuildings = (event.target as HTMLInputElement).checked; };
 element('strength').oninput = (event) => { const terrain = terrainLayer(); if (terrain) terrain.photoOpacity = Number((event.target as HTMLInputElement).value); };
 let probing = 0;
 viewer.canvas.addEventListener('pointermove', (event) => {
@@ -281,6 +320,7 @@ viewer.on('viewchange', () => {
   syncHikes(element('hikes'), terrain);
   element<HTMLInputElement>('trails').checked = terrain.showTrails;
   element<HTMLInputElement>('names').checked = terrain.showNames;
+  element<HTMLInputElement>('buildings').checked = terrain.showBuildings;
   element<HTMLInputElement>('strength').value = String(terrain.photoOpacity);
 });
 

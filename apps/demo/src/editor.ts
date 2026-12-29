@@ -18,7 +18,7 @@ const STYLE = `
 #editor .row { display: flex; flex-wrap: wrap; gap: 8px; }
 `;
 const degrees = (radians: number) => (radians * 180) / Math.PI;
-const isUncertain = ({ directionFrom }: TerrainPhoto) => directionFrom === 'compass' || directionFrom === 'none';
+const isUncertain = ({ directionFrom, closeUp }: TerrainPhoto) => !closeUp && (directionFrom === 'compass' || directionFrom === 'none');
 
 export interface Editor { readonly open: boolean; toggle(): void; close(): void }
 
@@ -37,6 +37,9 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
     row.append(label, input, unit);
     fields.append(row);
   }
+  const closeUp = make('input', { type: 'checkbox', onchange: () => { if (terrain && current()) terrain.adjustPhoto(terrain.currentPhoto, { closeUp: closeUp.checked }); } }), closeUpRow = make('label', { title: 'Shows something nearby rather than the landscape. It then stands on the map as a card.' });
+  closeUpRow.append('Close-up', closeUp);
+  fields.append(closeUpRow);
   const place = make('button', { type: 'button', textContent: 'Place on map', onclick: () => void placeOnMap() });
   const undo = make('button', { type: 'button', textContent: 'Undo', title: 'Put this photo back as it was', onclick: () => restore() }), done = make('button', { type: 'button', textContent: 'Done', onclick: () => editor.close() });
   const row = make('div', { className: 'row' });
@@ -62,6 +65,7 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
     place.hidden = !photo;
     undo.hidden = !photo || JSON.stringify(photo) === JSON.stringify(originals.get(photo) ?? photo);
     if (!photo) return;
+    closeUp.checked = Boolean(photo.closeUp);
     const { orientation, lens } = photo, width = lens.projection === 'perspective' ? 2 * degrees(Math.atan(0.5 / lens.focal!)) : lens.width!;
     const values: Record<Field, string> = { heading: orientation.heading.toFixed(1), pitch: orientation.pitch.toFixed(1), roll: orientation.roll.toFixed(1), width: width.toFixed(1), height: photo.height.toFixed(1), lat: photo.lat.toFixed(5), lon: photo.lon.toFixed(5) };
     for (const [id, input] of inputs) if (document.activeElement !== input) input.value = values[id];
@@ -95,13 +99,13 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   function restore() {
     const photo = current(), original = photo && originals.get(photo);
     if (!terrain || !original) return;
-    terrain.adjustPhoto(terrain.currentPhoto, structuredClone(original));
+    terrain.adjustPhoto(terrain.currentPhoto, { closeUp: false, ...structuredClone(original) });
     refresh();
   }
 
   /** Walks the route again through the photos of a hike. */
   async function redrawRoute(layer: TerrainLayer, hike: number) {
-    const stops = layer.manifest.photos.filter((photo) => photo.hike === hike), points = routeThrough(stops, layer.manifest.trails);
+    const { photos, trails, streets } = layer.manifest, stops = photos.filter((photo) => photo.hike === hike), points = routeThrough(stops, [...trails, ...(streets?.main ?? []), ...(streets?.side ?? [])]);
     const heights = await Promise.all(points.map((point) => layer.groundAt(point)));
     layer.setRoute(hike, points.flatMap(({ lon, lat }, i) => [Number(lon.toFixed(6)), Number(lat.toFixed(6)), Number((heights[i] || 0).toFixed(1))]));
     onChange();

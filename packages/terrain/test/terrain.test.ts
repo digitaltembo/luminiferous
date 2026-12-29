@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { between, decodeHeights, destination, directionAt, encodeHeights, fromTile, LocalFrame, projectDirection, rotation, TILE_QUADS, toTile, type Lens, type LonLat, type Orientation, type TerrainManifest } from '../../view/src/terrain/index.ts';
 import { openZip } from '../../view/src/formats/terrain.ts';
 import { alignToRidges, prepare, workSize } from '../src/align.ts';
+import { buildingQuery, parseBuildings } from '../src/buildings.ts';
 import { buildTerrain, type TerrainOptions } from '../src/build.ts';
 import { Elevation } from '../src/elevation.ts';
 import { findRidges, loadSurroundings } from '../src/horizon.ts';
 import type { ImageCodec, Pixels } from '../src/images.ts';
-import { choosePlaces, findRoute, overpassQuery, joinRings, parseOverpass, parseWater, routeThrough, waterQuery } from '../src/map.ts';
+import { choosePlaces, findRoute, overpassQuery, joinRings, parseOverpass, parseStreets, parseWater, routeThrough, splitTrips, waterQuery } from '../src/map.ts';
 import { mergeTerrains, readTerrain } from '../src/merge.ts';
 import { readMetadata } from '../src/metadata.ts';
+import { addPictures, removePictures } from '../src/pictures.ts';
 import { collectTiles, type TilePlan } from '../src/tiles.ts';
 import { toZip } from '../src/zip.ts';
 
@@ -65,7 +67,7 @@ function photograph(place: LonLat, orientation: Orientation, lens: Lens, width: 
 }
 
 /** The smallest JPEG that carries this EXIF data. */
-function jpeg(place: LonLat | null, { altitude, heading, time = '2026:07:08 12:00:00', focal35 = 25 }: { altitude?: number; heading?: number; time?: string; focal35?: number } = {}): Uint8Array {
+function jpeg(place: LonLat | null, { altitude, heading, time = '2026:07:08 12:00:00', focal35 = 25, subject }: { altitude?: number; heading?: number; time?: string; focal35?: number; subject?: number } = {}): Uint8Array {
   type Entry = [tag: number, type: number, values: number[] | string];
   const bytes: number[] = [0x4d, 0x4d, 0, 42, 0, 0, 0, 8];
   const u16 = (value: number) => [value >> 8, value & 255], u32 = (value: number) => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
@@ -82,9 +84,9 @@ function jpeg(place: LonLat | null, { altitude, heading, time = '2026:07:08 12:0
   const degrees = (value: number) => { const whole = Math.floor(Math.abs(value)), minutes = Math.floor((Math.abs(value) - whole) * 60); return [whole, minutes, ((Math.abs(value) - whole) * 60 - minutes) * 60]; };
   // The first directory has a fixed size, so the others can be placed after it.
   const exif = 8 + 2 + 2 * 12 + 4, main: Entry[] = [[0x8769, 4, [exif]], [0x8825, 4, [0]]], times = time.length + 1, zone = '+02:00';
-  main[1][2] = [exif + 2 + 3 * 12 + 4 + times + zone.length + 1];
+  main[1][2] = [exif + 2 + (subject === undefined ? 3 : 4) * 12 + 4 + times + zone.length + 1 + (subject === undefined ? 0 : 8)];
   directory(main);
-  directory([[0x9003, 2, time], [0x9011, 2, zone], [0xa405, 3, [focal35]]]);
+  directory([[0x9003, 2, time], [0x9011, 2, zone], ...(subject === undefined ? [] : [[0x9206, 5, [subject]] as Entry]), [0xa405, 3, [focal35]]]);
   directory(place ? [[1, 2, place.lat < 0 ? 'S' : 'N'], [2, 5, degrees(place.lat)], [3, 2, place.lon < 0 ? 'W' : 'E'], [4, 5, degrees(place.lon)], ...(altitude !== undefined ? [[6, 5, [altitude]] as Entry] : []), ...(heading !== undefined ? [[17, 5, [heading]] as Entry] : [])] : []);
   const segment = [...new TextEncoder().encode('Exif\0\0'), ...bytes];
   return Uint8Array.from([0xff, 0xd8, 0xff, 0xe1, ...u16(segment.length + 2), ...segment, 0xff, 0xda, 0, 2]);
@@ -164,6 +166,30 @@ describe('map', () => {
     const boxes = [...trails.matchAll(/\(([\d.]+),([\d.]+),([\d.]+),([\d.]+)\)/g)].map((match) => match.slice(1).map(Number));
     expect(boxes).toHaveLength(2);
     for (const [, west, , east] of boxes) expect(east - west).toBeLessThan(0.06);
+  });
+
+  it('asks for long trips in pieces', () => {
+    const trip = [at(0, 0), at(2000, 0), at(90000, 0), at(1000, 500)];
+    expect(splitTrips([trip])).toEqual([[trip[0], trip[1], trip[3]], [trip[2]]]);
+    expect(splitTrips([trip.slice(0, 2)])).toEqual([trip.slice(0, 2)]);
+    expect(buildingQuery([[at(0, 0), at(20, 0), at(600, 0), at(9000, 0)]]).match(/way\[building\]\(around:400,([^)]*)\)/g)!.map((clause) => clause.split(',').length)).toEqual([5, 3]);
+  });
+
+  it('tells main streets from others', () => {
+    const geometry = [at(0, 0), at(50, 0)], streets = parseStreets({ elements: ['primary', 'trunk_link', 'residential', 'cycleway'].map((highway, id) => ({ type: 'way', id, geometry, tags: { highway } })) });
+    expect([streets.main.length, streets.side.length]).toEqual([2, 2]);
+  });
+
+  it('knows or guesses how high buildings are', () => {
+    const square = (east: number, size: number) => [at(east, 0), at(east + size, 0), at(east + size, size), at(east, size), at(east, 0)], way = (id: number, geometry: LonLat[], tags: Record<string, string>) => ({ type: 'way', id, geometry, tags });
+    const buildings = parseBuildings({ elements: [
+      way(1, square(0, 12), { building: 'yes', height: '21 m' }), way(2, square(20, 12), { building: 'apartments', 'building:levels': '6' }), way(3, square(40, 12), { building: 'yes', height: '60 ft' }),
+      way(4, square(60, 12), { building: 'yes' }), way(5, square(80, 5), { building: 'yes' }), way(6, square(100, 12), { building: 'roof' }), way(1, square(0, 12), { building: 'yes' }),
+      { type: 'relation', id: 7, tags: { building: 'yes', height: '9' }, members: [{ role: 'outer', geometry: square(200, 40) }, { role: 'inner', geometry: square(210, 10) }] },
+    ] }, ({ lat }) => 500 + (lat - HOME.lat) * 11120); // the ground rises by one metre in ten
+    expect(buildings.map(({ height }) => height)).toEqual([21, 19.6, 18.3, 19.6, 3.5, 9]);
+    expect(buildings[0].ground).toBeCloseTo(500, 0);
+    expect(buildings[5].rings.map((ring) => ring.length)).toEqual([8, 8]);
   });
 
   it('joins pieces of shore into lakes with islands, and simplifies them', () => {
@@ -302,6 +328,43 @@ describe('matching photos to the terrain', () => {
     for (const [zoom, x, y] of manifest.tiles) if (zoom > manifest.tiles[0][0]) for (const sibling of [0, 1, 2, 3]) expect(tiles.has(`${zoom}/${(x & ~1) + (sibling & 1)}/${(y & ~1) + (sibling >> 1)}`)).toBe(true);
     const other = { ...second, manifest: { ...second.manifest, tiles: second.manifest.tiles.filter(([zoom]) => zoom > second.manifest.tiles[0][0]) } };
     expect(() => mergeTerrains([together, other])).toThrow(/radi/);
+  }, 60000);
+
+  it('stands close-ups on the map without looking for the landscape in them, and adds streets and buildings', async () => {
+    const LANE: LonLat[] = [HOME, destination(HOME, 90, 300)], house = [0, 90, 180, 270].map((bearing) => destination(HOME, bearing, 10));
+    const answers: [RegExp, unknown][] = [
+      [/residential/, [{ type: 'way', id: 1, tags: { highway: 'residential' }, geometry: LANE }]],
+      [/way\[building\]/, [{ type: 'way', id: 2, tags: { building: 'yes', 'building:levels': '3' }, geometry: [...house, house[0]] }]],
+    ];
+    const times = ['2026:07:08 10:00:00', '2026:07:08 11:00:00', '2026:07:08 12:00:00'], places = [HOME, destination(HOME, 90, 150), LANE[1]];
+    const files = places.map((place, i) => ({ name: `${i}.jpg`, bytes: jpeg(place, { heading: 40, time: times[i], subject: [0.4, 6, 4294967.295][i] }) }));
+    // Noise has no ridges to find.
+    for (const { bytes } of files) pictures.set(photoKey(bytes), { width: 160, height: 120, data: Uint8Array.from({ length: 160 * 120 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 7919) % 251)) });
+    const options: TerrainOptions = {
+      maxZoom: 13, radius: 5000, streets: true, buildings: true, heights: { url: 'heights/{z}/{x}/{y}', maxZoom: 14 }, overpass: 'https://overpass',
+      fetchBytes: (url) => (url.startsWith('https://overpass') ? Promise.resolve(new TextEncoder().encode(JSON.stringify({ elements: answers.find(([query]) => query.test(decodeURIComponent(url)))?.[1] ?? [] }))) : fetchHeights(url)),
+    };
+    const result = await buildTerrain(files, codec, options), { manifest } = result;
+    expect(manifest.photos.map(({ closeUp }) => closeUp)).toEqual([true, true, undefined]);
+    expect(manifest.title).toBe('Trip on 2026-07-08');
+    expect(manifest.streets!.side).toHaveLength(1);
+    expect(manifest.hikes[0].route.length / 3).toBeGreaterThan(15); // along the street, with a point every 15 m
+    const [building] = JSON.parse(new TextDecoder().decode(result.files.get(manifest.buildings!)));
+    expect(building.height).toBeGreaterThanOrEqual(10.3);
+    expect(building.rings[0]).toHaveLength(8);
+
+    const source = { url: 'imagery/{z}/{x}/{y}', type: 'webp' }, finest = manifest.tiles.at(-1)![0], fetchBytes = async (url: string) => (Number(tileAddress(url).split('/')[0]) < finest ? Uint8Array.of(1) : null);
+    const pictured = await addPictures(result, { source, fetchBytes });
+    expect(pictured.manifest.tiles.every(([zoom, , , , , picture]) => picture === Math.min(zoom, finest - 1))).toBe(true); // the finest use their parents'
+    expect([...pictured.files.keys()].filter((path) => path.startsWith('imagery/'))).toHaveLength(manifest.tiles.filter(([zoom]) => zoom < finest).length);
+    expect(manifest.tiles.every((tile) => tile[5] === -1)).toBe(true);
+    const plain = removePictures(pictured);
+    expect([plain.manifest.tiles, plain.files.size]).toEqual([manifest.tiles, result.files.size]);
+
+    const again = mergeTerrains([await readTerrain(manifest, async (path) => new Blob([result.files.get(path) as Uint8Array<ArrayBuffer>])), result]);
+    expect(again.manifest.streets!.side).toHaveLength(1);
+    expect(JSON.parse(new TextDecoder().decode(again.files.get(again.manifest.buildings!)))).toHaveLength(1);
+    expect(again.manifest.photos.filter(({ closeUp }) => closeUp)).toHaveLength(2);
   }, 60000);
 
   it('explains what is missing when no photo has a position', async () => {

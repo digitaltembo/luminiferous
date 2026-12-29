@@ -5,11 +5,12 @@ import {
 import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, float, mix, normalize, normalWorldGeometry, screenSize, select, smoothstep, vec2, vec4 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { directionAt, rotation, type Lens, type Orientation } from '../terrain/camera.ts';
-import { TERRAIN_FORMAT, type Line, type TerrainHike, type TerrainManifest, type TerrainPhoto, type TerrainPlace } from '../terrain/format.ts';
+import { TERRAIN_FORMAT, type Line, type TerrainHike, type TerrainManifest, type TerrainBuilding, type TerrainPhoto, type TerrainPlace, type TileEntry } from '../terrain/format.ts';
 import { destination, LocalFrame, type LonLat } from '../terrain/geo.ts';
 import type { FrameInfo, Layer, View, PhotoVisit } from '../types.ts';
 import type { Link } from '../link.ts';
 import type { Viewer } from '../viewer.ts';
+import { buildingMeshes } from './buildings.ts';
 import { TerrainTiles, type ReadFile } from './terrain-tiles.ts';
 
 /** For the hikes in turn. Yellow is left for photos of uncertain direction. */
@@ -27,6 +28,8 @@ const SYMBOL_ANGLE = 0.07, SMALLEST_SYMBOL = 1.5, LARGEST_SYMBOL = 900;
 const PHOTO_CLEARANCE = 60;
 /** Full-size photos to keep in memory. Others load again when they are visited. */
 const MOST_PICTURES = 4;
+/** A close-up fills less of the view than other photos, to leave room for where it was taken. */
+const CLOSE_UP_ROOM = 1.45;
 const PANORAMA_FOV = 65, LABEL_PIXELS = 15;
 
 interface Station {
@@ -57,10 +60,13 @@ export class TerrainLayer implements Layer {
   private frame: LocalFrame;
   private tiles: TerrainTiles;
   /** Gives the files named by the manifest. */
-  readonly read: ReadFile;
+  read: ReadFile;
   private stations: Station[] = [];
   private symbols = new Group();
   private trails = new Group();
+  private buildings = new Group();
+  /** Tiles that take over once they are loaded. */
+  private nextTiles: TerrainTiles | null = null;
   private routes: Object3D[] = [];
   private hidden = new Set<number>();
   private names = new Group();
@@ -89,17 +95,41 @@ export class TerrainLayer implements Layer {
     this.read = read;
     this.frame = new LocalFrame(manifest.origin);
     this.tiles = new TerrainTiles(manifest, this.frame, read);
-    this.tiles.onLoad = () => { for (const label of this.labels) label.checked = false; this.viewer?.requestRender(); };
+    this.tiles.onLoad = this.onTile;
+    if (manifest.streets?.side.length) this.trails.add(this.ribbon(manifest.streets.side, 0xe9e7df, 1.3, 1, 4, 5));
+    if (manifest.streets?.main.length) this.trails.add(this.ribbon(manifest.streets.main, 0xffffff, 2.4, 1, 4.5, 9));
     if (manifest.trails.length) this.trails.add(this.ribbon(manifest.trails, 0xf5e9c8, 1.4, 0.55));
     this.routes = manifest.hikes.map((_, index) => this.routeRibbon(index));
     if (this.routes.length) this.trails.add(...this.routes);
     for (const place of manifest.places) this.labels.push(this.label(place));
     this.stations = manifest.photos.map((photo, index) => this.station(photo, index));
-    this.object.add(this.tiles.object, this.trails, this.names, this.symbols);
+    this.object.add(this.tiles.object, this.buildings, this.trails, this.names, this.symbols);
 
     this.bounds = this.stations.length ? new Box3().setFromPoints(this.stations.map(({ position }) => position)) : new Box3(new Vector3(-1000, 0, -1000), new Vector3(1000, 1000, 1000));
     this.initialView = viewOver(this.bounds).view;
     void this.loadThumbnails();
+    if (manifest.buildings) this.loadBuildings(manifest.buildings).catch(console.warn);
+  }
+
+  private onTile = () => { for (const label of this.labels) label.checked = false; this.viewer?.requestRender(); };
+
+  /** Draw other tiles, such as the same ones with aerial pictures. Photos, corrections and the view stay. `read` replaces the way to get files. */
+  setTiles(tiles: TileEntry[], imageType: string, read: ReadFile): void {
+    Object.assign(this.manifest, { tiles, imageType });
+    this.read = read;
+    this.dropNextTiles();
+    this.nextTiles = new TerrainTiles(this.manifest, this.frame, read);
+    this.nextTiles.object.visible = false;
+    this.nextTiles.onLoad = this.onTile;
+    this.object.add(this.nextTiles.object);
+    this.viewer?.requestRender();
+  }
+
+  private dropNextTiles() {
+    if (!this.nextTiles) return;
+    this.object.remove(this.nextTiles.object);
+    this.nextTiles.dispose();
+    this.nextTiles = null;
   }
 
   /** Open a terrain directory by the address of its `terrain.json`. Tiles and photos load as they are needed. */
@@ -125,7 +155,8 @@ export class TerrainLayer implements Layer {
   set editing(on: boolean) { this.isEditing = on; this.grabbed = null; if (!on) this.finishPlacing(null); }
 
   /** Correct a photo. The manifest changes with it, so save that to keep the correction. */
-  adjustPhoto(index: number, change: Partial<TerrainPhoto>): void {
+  adjustPhoto(index: number, { closeUp, ...change }: Omit<Partial<TerrainPhoto>, 'closeUp'> & { closeUp?: boolean }): void {
+    if (closeUp !== undefined && closeUp !== Boolean(this.stations[index].photo.closeUp)) this.setCloseUp(index, closeUp);
     const station = this.stations[index], { photo } = station, moves = change.lon !== undefined || change.lat !== undefined || change.height !== undefined;
     if (moves) delete photo.moved;
     Object.assign(photo, (change.orientation || change.lens) && { directionFrom: 'manual' }, change);
@@ -144,6 +175,18 @@ export class TerrainLayer implements Layer {
     if (moves && viewer && index === this.currentIndex) void viewer.flyTo({ position: position.clone(), quaternion: viewer.camera.quaternion.clone(), fov: viewer.camera.fov }, { look: true, seconds: 0.2 });
     viewer?.requestRender();
     this.onEdit(index);
+  }
+
+  private setCloseUp(index: number, closeUp: boolean) {
+    const old = this.stations[index], { photo } = old;
+    if (closeUp) photo.closeUp = true; else delete photo.closeUp;
+    this.symbols.remove(old.symbol);
+    const station = this.station(photo, index), { map } = old.face.material;
+    Object.assign(station, { picture: old.picture, loading: old.loading, opacity: old.opacity, visited: old.visited });
+    if (map) { station.face.material.map = map; station.face.material.color.set(0xffffff); }
+    old.symbol.traverse((node) => { if (node instanceof Mesh) { node.geometry.dispose(); (node.material as MeshBasicMaterial).dispose(); } });
+    this.stations[index] = station;
+    if (index === this.currentIndex) void this.viewer?.flyTo(this.viewOf(station), { look: true, seconds: 0.4 });
   }
 
   /** Put a photo elsewhere, as high above the ground as it was. */
@@ -208,6 +251,9 @@ export class TerrainLayer implements Layer {
   set showCameras(visible: boolean) { this.symbols.visible = visible; this.viewer?.requestRender(); }
   get showTrails(): boolean { return this.trails.visible; }
   set showTrails(visible: boolean) { this.trails.visible = visible; this.viewer?.requestRender(); }
+  get hasBuildings(): boolean { return this.manifest.buildings !== undefined; }
+  get showBuildings(): boolean { return this.buildings.visible; }
+  set showBuildings(visible: boolean) { this.buildings.visible = visible; this.viewer?.requestRender(); }
   get showNames(): boolean { return this.names.visible; }
   set showNames(visible: boolean) { this.names.visible = visible; this.viewer?.requestRender(); }
   /** How strongly the current photo covers the terrain, from 0 to 1. */
@@ -215,13 +261,14 @@ export class TerrainLayer implements Layer {
   set photoOpacity(value: number) { this.strength = MathUtils.clamp(value, 0, 1); this.viewer?.requestRender(); this.applyOpacity(); }
 
   get shown(): Pick<Link, 'hidden' | 'opacity'> {
-    const hidden = [this.showCameras ? '' : 'c', this.showTrails ? '' : 't', this.showNames ? '' : 'n', ...[...this.hidden].sort((a, b) => a - b).map((index) => String(index + 1))].filter(Boolean);
+    const hidden = [this.showCameras ? '' : 'c', this.showTrails ? '' : 't', this.showNames ? '' : 'n', this.showBuildings ? '' : 'b', ...[...this.hidden].sort((a, b) => a - b).map((index) => String(index + 1))].filter(Boolean);
     return { hidden, opacity: this.strength < 1 ? this.strength : undefined };
   }
   set shown({ hidden = [], opacity = 1 }: Pick<Link, 'hidden' | 'opacity'>) {
     this.showCameras = !hidden.includes('c');
     this.showTrails = !hidden.includes('t');
     this.showNames = !hidden.includes('n');
+    this.showBuildings = !hidden.includes('b');
     this.hikes.forEach((_, index) => { if (this.isHikeVisible(index) === hidden.includes(String(index + 1))) this.setHikeVisible(index, !this.isHikeVisible(index)); });
     this.photoOpacity = opacity;
   }
@@ -374,6 +421,7 @@ export class TerrainLayer implements Layer {
 
   update(seconds: number): boolean {
     let moving = this.tiles.update() || this.unchecked;
+    if (this.nextTiles) { this.nextTiles.update(); moving = true; }
     this.unchecked = false;
     for (const [index, station] of this.stations.entries()) {
       const target = index === this.currentIndex ? 1 : 0;
@@ -391,16 +439,27 @@ export class TerrainLayer implements Layer {
     camera.far = 600000;
     camera.updateProjectionMatrix();
     this.tiles.select(camera, pixelHeight);
-    for (const [index, { photo, symbol, position, face }] of this.stations.entries()) {
+    if (this.nextTiles) {
+      this.nextTiles.select(camera, pixelHeight);
+      if (this.nextTiles.idle) {
+        this.object.remove(this.tiles.object);
+        this.tiles.dispose();
+        this.tiles = this.nextTiles;
+        this.tiles.object.visible = true;
+        this.nextTiles = null;
+      }
+    }
+    for (const [index, { photo, symbol, head, position, face }] of this.stations.entries()) {
       const distance = position.distanceTo(eye), size = MathUtils.clamp(distance * SYMBOL_ANGLE * Math.tan((camera.fov * Math.PI) / 360) * 1.9, SMALLEST_SYMBOL, LARGEST_SYMBOL);
       symbol.visible = this.isHikeVisible(photo.hike) && index !== this.currentIndex && distance > (this.currentIndex < 0 ? 5 : 60);
+      if (photo.closeUp) head.quaternion.copy(camera.quaternion); // a card can be read from all sides
       symbol.scale.setScalar(size * (index === this.hovered ? 1.3 : 1));
       face.material.opacity = index === this.hovered ? 1 : 0.92;
     }
     this.arrangeLabels(camera, pixelHeight, pixelRatio);
   }
 
-  private photoCovers(): boolean { return this.currentIndex >= 0 && this.strength > 0 && this.stations[this.currentIndex].opacity > 0.5; }
+  private photoCovers(): boolean { return this.currentIndex >= 0 && !this.stations[this.currentIndex].photo.closeUp && this.strength > 0 && this.stations[this.currentIndex].opacity > 0.5; }
 
   /** Shows the most important names that do not overlap. */
   private arrangeLabels(camera: PerspectiveCamera, pixelHeight: number, pixelRatio: number) {
@@ -410,6 +469,8 @@ export class TerrainLayer implements Layer {
     const resting = this.lastEye.equals(camera.position);
     this.lastEye.copy(camera.position);
     let checks = resting ? 25 : 0;
+    const current = this.stations[this.currentIndex];
+    if (current?.photo.closeUp && this.strength > 0) taken.push(this.pictureBox(current, camera, pixel)); // names of what a close-up hides would confuse
     for (const label of this.labels) {
       const { sprite, anchor, width, height } = label;
       if (!resting) label.checked = false;
@@ -425,6 +486,17 @@ export class TerrainLayer implements Layer {
       sprite.position.copy(anchor).lerp(camera.position, 0.03);
       sprite.scale.set(width * pixel * depth * 0.97, height * pixel * depth * 0.97, 1);
     }
+  }
+
+  /** Where the current photo is in the view, in pixels from the middle. */
+  private pictureBox({ photo: { lens }, quaternion }: Station, camera: PerspectiveCamera, pixel: number): [number, number, number, number] {
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity], turn = camera.quaternion.clone().invert().multiply(quaternion);
+    for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const [x, y, z] = directionAt(lens, u, v), corner = new Vector3(x, -y, -z).applyQuaternion(turn), depth = Math.max(0.05, -corner.z);
+      box[0] = Math.min(box[0], corner.x / depth / pixel); box[2] = Math.max(box[2], corner.x / depth / pixel);
+      box[1] = Math.min(box[1], corner.y / depth / pixel); box[3] = Math.max(box[3], corner.y / depth / pixel);
+    }
+    return box;
   }
 
   private isHidden(anchor: Vector3, eye: Vector3): boolean {
@@ -445,10 +517,10 @@ export class TerrainLayer implements Layer {
   }
 
   private viewOf({ photo, position, quaternion }: Station): View {
-    const forward = new Vector3(0, 0, -1).applyQuaternion(quaternion), aspect = this.viewer?.camera.aspect ?? 1, { lens } = photo;
+    const forward = new Vector3(0, 0, -1).applyQuaternion(quaternion), aspect = this.viewer?.camera.aspect ?? 1, { lens } = photo, room = photo.closeUp ? CLOSE_UP_ROOM : 1.04;
     // The eye stays level: the photo is tilted instead, as it was in the hand.
     const level = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(new Vector3(), forward, new Vector3(0, 1, 0)));
-    const tangent = lens.projection === 'perspective' ? Math.max(0.5 / (lens.focal! * lens.aspect), 0.5 / lens.focal! / aspect) * 1.04 : Math.tan((PANORAMA_FOV * Math.PI) / 360);
+    const tangent = lens.projection === 'perspective' ? Math.max(0.5 / (lens.focal! * lens.aspect), 0.5 / lens.focal! / aspect) * room : Math.tan((PANORAMA_FOV * Math.PI) / 360);
     return { position: position.clone(), quaternion: level, fov: Math.min(100, 2 * Math.atan(tangent) * MathUtils.RAD2DEG) };
   }
 
@@ -461,15 +533,15 @@ export class TerrainLayer implements Layer {
     return { position, quaternion };
   }
 
-  private wireColor({ directionFrom, hike }: TerrainPhoto): number {
-    return directionFrom === 'compass' || directionFrom === 'none' ? 0xffc04d : this.manifest.hikes.length > 1 ? this.hikeColor(hike) : 0xffffff;
+  private wireColor({ directionFrom, hike, closeUp }: TerrainPhoto): number {
+    return !closeUp && (directionFrom === 'compass' || directionFrom === 'none') ? 0xffc04d : this.manifest.hikes.length > 1 ? this.hikeColor(hike) : 0xffffff;
   }
 
   private station(photo: TerrainPhoto, index: number): Station {
     const { position, quaternion } = this.poseOf(photo);
     // A camera of unit size on a pole, so that it stays clear of slopes.
     const { lens } = photo, perspective = lens.projection === 'perspective', symbol = new Group(), reach = perspective ? 0.8 * lens.focal! * Math.min(1, lens.aspect * 1.2) : 0.55;
-    const surface = photoSurface(lens, reach, perspective ? 1 : 48), corners = surface.getAttribute('position');
+    const surface = photo.closeUp ? card(lens.aspect) : photoSurface(lens, reach, perspective ? 1 : 48), corners = surface.getAttribute('position');
     const face = new Mesh(surface, new MeshBasicMaterial({ color: 0x8a94a6, side: DoubleSide, transparent: true, opacity: 0.92, fog: false }));
     face.userData.photo = index;
     const head = new Group();
@@ -477,9 +549,9 @@ export class TerrainLayer implements Layer {
     head.position.y = 0.75;
     head.add(face);
     const wireMaterial = new MeshBasicMaterial({ color: this.wireColor(photo), fog: false, side: DoubleSide });
-    if (perspective) {
+    if (perspective || photo.closeUp) {
       const [a, b, c, d] = [0, 1, 3, 2].map((i) => new Vector3().fromBufferAttribute(corners, i));
-      const rods = [[a, b], [b, c], [c, d], [d, a], ...[a, b, c, d].map((corner) => [new Vector3(), corner])].map(([from, to]) => rod(from, to));
+      const rods = [[a, b], [b, c], [c, d], [d, a], ...(photo.closeUp ? [] : [a, b, c, d].map((corner) => [new Vector3(), corner]))].map(([from, to]) => rod(from, to, photo.closeUp ? 0.02 : undefined));
       head.add(new Mesh(mergeGeometries(rods), wireMaterial));
     }
     symbol.add(new Mesh(rod(new Vector3(), new Vector3(0, 0.75, 0)), wireMaterial), head);
@@ -513,8 +585,8 @@ export class TerrainLayer implements Layer {
     return route.length > 3 ? this.ribbon([route], this.hikeColor(index), 3.5 + 1.5 * Math.min(3, hikes.length - 1 - index), 0.95, 5 + index / 1000) : new Object3D();
   }
 
-  /** Lines of constant width in pixels, lying on the terrain. */
-  private ribbon(lines: Line[], shade: number, pixels: number, opacity: number, renderOrder = 5): Mesh {
+  /** Lines of constant width in pixels, lying on the terrain. With `metres`, they are up to that wide from nearby. */
+  private ribbon(lines: Line[], shade: number, pixels: number, opacity: number, renderOrder = 5, metres = 0): Mesh {
     const starts: number[] = [], ends: number[] = [], sides: number[] = [], index: number[] = [];
     for (const line of lines) for (let i = 3; i + 2 < line.length; i += 3) {
       const from = this.frame.toLocal({ lon: line[i - 3], lat: line[i - 2] }, line[i - 1] + 1), to = this.frame.toLocal({ lon: line[i], lat: line[i + 1] }, line[i + 2] + 1), first = starts.length / 3;
@@ -532,7 +604,9 @@ export class TerrainLayer implements Layer {
     const onScreen = (point: typeof from) => point.xy.div(point.w).mul(screenSize);
     const direction = normalize(onScreen(to).sub(onScreen(from)).add(vec2(1e-5, 0))), end = select(side.x.greaterThan(0.5), to, from);
     const inFront = float(select(from.w.min(to.w).greaterThan(0.5), 1, 0));
-    const offset = vec2(direction.y.negate(), direction.x).mul(side.y).add(direction.mul(side.x.mul(2).sub(1)).mul(0.5)).mul(pixels).mul(inFront).mul(this.pixelScale()).div(screenSize).mul(end.w);
+    const pixelsPerMetre = cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(screenSize.y).mul(0.5).div(end.w).div(this.pixelScale());
+    const width = metres ? pixelsPerMetre.mul(metres).max(pixels).min(14) : float(pixels);
+    const offset = vec2(direction.y.negate(), direction.x).mul(side.y).add(direction.mul(side.x.mul(2).sub(1)).mul(0.5)).mul(width).mul(inFront).mul(this.pixelScale()).div(screenSize).mul(end.w);
     const material = new MeshBasicNodeMaterial({ color: shade, transparent: true, opacity, depthWrite: false, side: DoubleSide, fog: false });
     material.vertexNode = vec4(end.xy.add(offset), end.z, end.w);
     const mesh = new Mesh(geometry, material);
@@ -564,6 +638,13 @@ export class TerrainLayer implements Layer {
       face.material.needsUpdate = true;
       this.viewer?.requestRender();
     }));
+  }
+
+  private async loadBuildings(path: string) {
+    const buildings = JSON.parse(await (await this.read(path)).text()) as TerrainBuilding[];
+    if (this.disposed) return;
+    this.buildings.add(buildingMeshes(buildings, this.frame));
+    this.viewer?.requestRender();
   }
 
   private loadPicture(station: Station): Promise<void> {
@@ -611,6 +692,7 @@ export class TerrainLayer implements Layer {
   dispose(): void {
     this.disposed = true;
     for (const undo of this.cleanup) undo();
+    this.dropNextTiles();
     this.tiles.dispose();
     this.object.traverse((node) => {
       if (!(node instanceof Mesh || node instanceof Sprite)) return;
@@ -630,11 +712,20 @@ function viewOver(box: Box3): { view: View; target: Vector3 } {
 }
 
 /** A thin three-sided stick. */
-function rod(from: Vector3, to: Vector3): BufferGeometry {
+function rod(from: Vector3, to: Vector3, radius = 0.008): BufferGeometry {
   const along = to.clone().sub(from).normalize(), across = new Vector3(1, 0, 0).cross(along).lengthSq() > 0.01 ? new Vector3(1, 0, 0).cross(along).normalize() : new Vector3(0, 1, 0).cross(along).normalize(), other = along.clone().cross(across);
-  const ring = [0, 1, 2].map((i) => across.clone().multiplyScalar(Math.cos((i * 2 * Math.PI) / 3)).addScaledVector(other, Math.sin((i * 2 * Math.PI) / 3)).multiplyScalar(0.008));
+  const ring = [0, 1, 2].map((i) => across.clone().multiplyScalar(Math.cos((i * 2 * Math.PI) / 3)).addScaledVector(other, Math.sin((i * 2 * Math.PI) / 3)).multiplyScalar(radius));
   const geometry = new BufferGeometry().setFromPoints([...ring.map((offset) => from.clone().add(offset)), ...ring.map((offset) => to.clone().add(offset))]);
   geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4, 2, 0, 5, 0, 3, 5]);
+  return geometry;
+}
+
+/** A flat picture that stands on its lower edge, laid out like those of `photoSurface`. */
+function card(aspect: number): BufferGeometry {
+  const width = 0.85 * Math.min(1, aspect), height = width / aspect, geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.of(-width / 2, height, 0, width / 2, height, 0, -width / 2, 0, 0, width / 2, 0, 0), 3));
+  geometry.setAttribute('uv', new BufferAttribute(Float32Array.of(0, 1, 1, 1, 0, 0, 1, 0), 2));
+  geometry.setIndex([0, 2, 1, 1, 2, 3]);
   return geometry;
 }
 

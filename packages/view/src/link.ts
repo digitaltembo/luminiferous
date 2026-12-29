@@ -4,7 +4,7 @@
  * - `302h`, `-7p`, `40f`: heading (clockwise), pitch and vertical field of view in degrees
  * - `1200d`: distance of the point to orbit around
  * - `50o`: how strongly the photo covers what is behind it, in percent
- * - `xt.2`: hidden things. `c` cameras, `t` trails, `n` names, and hikes by number
+ * - `xt.2`: hidden things. `c` cameras, `t` trails and streets, `n` names, `b` buildings, and hikes by number
  * What is left out is as usual. An empty text is the starting view.
  */
 export interface Link {

@@ -35,7 +35,8 @@ footer a { color: #d9dee6; }
   <button id="previous" aria-label="Previous photo">←</button>
   <button id="next" aria-label="Next photo">→</button>
   <button id="overview">Overview</button>
-  <label><input type="checkbox" id="trails" checked> Trails</label>
+  <label><input type="checkbox" id="trails" checked> <span id="trails-name">Trails</span></label>
+  <label id="buildings-label" hidden><input type="checkbox" id="buildings" checked> Buildings</label>
   <label><input type="checkbox" id="names" checked> Names</label>
   <label id="strength-label" hidden>Photo <input type="range" id="strength" min="0" max="1" step="0.01" value="1"></label>
 </nav>

@@ -58,6 +58,8 @@ export class TerrainTiles {
   private water: WaterMask;
   private frameNumber = 0;
   private loading = 0;
+  /** Whether everything wanted for the last view is there. */
+  idle = false;
   private disposed = false;
   /** Tiles that have their data and wait to become meshes. */
   private ready: { tile: Tile; proceed: () => void }[] = [];
@@ -102,6 +104,7 @@ export class TerrainTiles {
       if (tile.mesh && inView) tile.mesh.visible = true;
     };
     for (const root of this.roots) visit(root, frustum.intersectsBox(root.box));
+    this.idle = !wanted.length && !this.loading;
     wanted.sort((a, b) => b.urgency - a.urgency);
     for (const tile of wanted.slice(0, Math.max(0, MOST_LOADING - this.loading))) void this.load(tile);
   }

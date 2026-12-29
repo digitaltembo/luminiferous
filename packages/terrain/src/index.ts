@@ -4,6 +4,8 @@ export type { DetailArea } from './tiles.ts';
 export { buildTerrainInWorker } from './worker-client.ts';
 export { routeThrough } from './map.ts';
 export { mergeTerrains, readTerrain } from './merge.ts';
+export { addPictures, removePictures } from './pictures.ts';
+export type { PictureOptions } from './pictures.ts';
 export { canvasCodec } from './images.ts';
 export type { ImageCodec, Pixels } from './images.ts';
 export { readMetadata } from './metadata.ts';

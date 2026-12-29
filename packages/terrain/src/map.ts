@@ -6,7 +6,7 @@ export interface MapData {
   places: (Omit<TerrainPlace, 'height' | 'rank'> & { height?: number })[];
 }
 
-interface Element { type: string; id?: number; members?: { geometry?: LonLat[] }[]; lat?: number; lon?: number; center?: LonLat; geometry?: LonLat[]; tags?: Record<string, string> }
+export interface Element { type: string; id?: number; members?: { role?: string; geometry?: LonLat[] }[]; lat?: number; lon?: number; center?: LonLat; geometry?: LonLat[]; tags?: Record<string, string> }
 
 export const PLACE_RADIUS = 45000;
 const TRAIL_MARGIN = 2000;
@@ -16,6 +16,22 @@ export interface Box { west: number; south: number; east: number; north: number 
 export function boxAround(places: LonLat[], margin: number): Box {
   const lons = places.map(({ lon }) => lon), lats = places.map(({ lat }) => lat), dLat = margin / 111200, dLon = dLat / Math.cos((lats[0] * Math.PI) / 180);
   return { west: Math.min(...lons) - dLon, south: Math.min(...lats) - dLat, east: Math.max(...lons) + dLon, north: Math.max(...lats) + dLat };
+}
+
+/** Trips farther across than this are asked for in pieces, which start where photos are far apart. */
+const LONG_TRIP = 25000, NEXT_AREA = 5000;
+
+export function splitTrips(groups: LonLat[][]): LonLat[][] {
+  return groups.flatMap((places) => {
+    const box = boxAround(places, 0);
+    if (between({ lon: box.west, lat: box.south }, { lon: box.east, lat: box.north }).distance < LONG_TRIP) return [places];
+    const pieces: LonLat[][] = [];
+    for (const place of places) {
+      const near = pieces.find((piece) => piece.some((other) => between(other, place).distance < NEXT_AREA));
+      if (near) near.push(place); else pieces.push([place]);
+    }
+    return pieces;
+  });
 }
 
 /** Clauses that ask for what is around each group of places, each thing once. */
@@ -35,6 +51,18 @@ export function overpassQuery(groups: LonLat[][], radius = PLACE_RADIUS): string
     within(['node[place~"^(city|town|village)$"][name]'], 20000, 'qt'),
     within(['nwr[tourism~"^(alpine_hut|wilderness_hut|viewpoint)$"][name]'], 4000, 'tags center qt'),
     within(['nwr[natural=water][name][water=lake]'], 15000, 'tags center qt')].join('\n');
+}
+
+const MAIN_STREETS = '(motorway|trunk|primary|secondary)(_link)?';
+
+export function streetQuery(groups: LonLat[][], radius = PLACE_RADIUS): string {
+  return `[out:json][timeout:90];\n${clausesFor(groups, radius)([`way[highway~"^(${MAIN_STREETS}|tertiary|tertiary_link|unclassified|residential|living_street|cycleway|busway|road)$"][tunnel!=yes]`], TRAIL_MARGIN, 'tags geom qt')}`;
+}
+
+export function parseStreets(json: { elements?: Element[] }): { main: LonLat[][]; side: LonLat[][] } {
+  const streets: { main: LonLat[][]; side: LonLat[][] } = { main: [], side: [] }, isMain = new RegExp(`^${MAIN_STREETS}$`);
+  for (const { type, geometry, tags = {} } of json.elements ?? []) if (type === 'way' && tags.highway && geometry) streets[isMain.test(tags.highway) ? 'main' : 'side'].push(geometry.map(({ lon, lat }) => ({ lon, lat })));
+  return streets;
 }
 
 /** Every pond nearby, and what has a name farther away. */

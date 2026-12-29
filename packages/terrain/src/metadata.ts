@@ -12,6 +12,8 @@ export interface PhotoMetadata {
   localTime?: string;
   /** Focal length as if on 35 mm film (43.27 mm diagonal). */
   focal35?: number;
+  /** How far away the camera focused, in metres; Infinity for the far distance. Phones are often wrong by a factor of two. */
+  subjectDistance?: number;
   /** For panoramas: horizontal angle covered and the angle above the horizon of the top edge, both in degrees, and degrees per pixel. */
   panorama?: { width: number; top: number; height: number };
   /** EXIF orientation, 1–8. */
@@ -64,6 +66,9 @@ function readExif(tiff: Uint8Array, result: PhotoMetadata) {
   const main = readDirectory(u32(4)), exif = readDirectory(numbers(main, 0x8769)?.[0] ?? 0), gps = readDirectory(numbers(main, 0x8825)?.[0] ?? 0);
   result.orientation = numbers(main, 0x0112)?.[0] || 1;
   result.focal35 = numbers(exif, 0xa405)?.[0] || undefined;
+  const [away] = numbers(exif, 0x9206) ?? [], range = numbers(exif, 0xa40c)?.[0];
+  // All bits set means infinity, and 0 means unknown. Some cameras only tell macro (1) or close (2).
+  if (away > 0) result.subjectDistance = away > 1e6 ? Infinity : away; else if (range === 1 || range === 2) result.subjectDistance = range;
   const taken = text(exif, 0x9003) ?? text(main, 0x0132), zone = text(exif, 0x9011) ?? '', match = taken && /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)/.exec(taken);
   if (match) {
     result.localTime = `${match[1]}-${match[2]}-${match[3]}T${match[4]}${/^[+-]\d\d:\d\d$/.test(zone) ? zone : ''}`;

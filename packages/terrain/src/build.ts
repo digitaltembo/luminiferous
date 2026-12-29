@@ -1,12 +1,13 @@
 import {
   between, destination, TERRAIN_FORMAT, type Lens, type LonLat, type Orientation, type TerrainHike, type TerrainManifest, type TerrainPhoto, type TerrainPlace, type TerrainWater,
 } from '@luminiferous/view/terrain';
+import { buildingQuery, parseBuildings } from './buildings.ts';
 import { alignToRidges, prepare, refine, workSize, type Alignment, type Subject } from './align.ts';
 import { download } from './download.ts';
 import { Elevation, type FetchBytes } from './elevation.ts';
 import { findRidges, loadSurroundings, type RidgeOptions } from './horizon.ts';
 import type { ImageCodec } from './images.ts';
-import { choosePlaces, findRoute, flatten, overpassQuery, parseOverpass, parseWater, subdivide, waterQuery, type MapData } from './map.ts';
+import { choosePlaces, findRoute, flatten, overpassQuery, parseOverpass, parseStreets, parseWater, splitTrips, streetQuery, subdivide, waterQuery, type MapData } from './map.ts';
 import { readMetadata, type PhotoMetadata } from './metadata.ts';
 import { centerOf, collectTiles, thin, type Anchor, type DetailArea } from './tiles.ts';
 
@@ -36,6 +37,10 @@ export interface TerrainOptions {
   heights?: { url: string; maxZoom: number };
   /** Aerial pictures to drape over the terrain: false (default) for a shaded map, which is several times smaller, or true for Mapterhorn's. */
   pictures?: boolean | { url: string; type: string };
+  /** Show streets, and let routes follow them. For trips through towns. Default false. */
+  streets?: boolean;
+  /** Show the buildings within 400 m of the way. Default false. */
+  buildings?: boolean;
   /** Credits for the tile sources. */
   attribution?: { text: string; url: string }[];
   /** Overpass endpoint for trails and place names, or null to do without. */
@@ -55,11 +60,13 @@ export interface TerrainExport {
 }
 
 const MAPTERHORN = { text: '© Mapterhorn', url: 'https://mapterhorn.com/attribution' };
-const AERIAL_PICTURES = { url: 'https://tiles.mapterhorn.com/imagery/{z}/{x}/{y}.webp', type: 'webp' };
+export const AERIAL_PICTURES = { url: 'https://tiles.mapterhorn.com/imagery/{z}/{x}/{y}.webp', type: 'webp' };
 const OPENSTREETMAP = { text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' };
 /** Shapes beyond which a picture must be a panorama, and the usual height of those in degrees. */
 const WIDEST = 2.5, TALLEST = 0.4, PANORAMA_HEIGHT = 67;
 const EYE = 1.7;
+/** Photos focused nearer than this, in metres, show no landscape to match; up to the other, only if none is found in them. */
+const CLOSE_UP = 1.5, PERHAPS_CLOSE_UP = 100;
 /** How far apart to try places along the route for a photo whose position does not fit, and how many. */
 const SEARCH_SPACING = 80, MOST_SEARCHED = 25;
 /** Moving a photo farther than this, in metres, takes an altitude that fits about as well as altitudes do. */
@@ -77,6 +84,7 @@ interface Shot {
   alignment?: Alignment;
   sure: boolean;
   moved: boolean;
+  closeUp: boolean;
   /** Neither the file nor the photos around it tell where it was taken. */
   lost?: boolean;
 }
@@ -100,7 +108,7 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
     const metadata = readMetadata(file.bytes), size = await codec.decode(file.bytes, 256).catch(() => null);
     if (!size) { warn(`${file.name}: cannot be decoded.`); continue; }
     if (!metadata.panorama && size.width / size.height < TALLEST) { warn(`${file.name}: left out. It looks like a vertical panorama, and does not say which angles it covers.`); continue; }
-    shots.push({ file, hike: { title: '' }, metadata, lens: lensOf(metadata, size.width / size.height), position: metadata.position ?? null, trusted: Boolean(metadata.position), sure: false, moved: false });
+    shots.push({ file, hike: { title: '' }, metadata, lens: lensOf(metadata, size.width / size.height), position: metadata.position ?? null, trusted: Boolean(metadata.position), sure: false, moved: false, closeUp: (metadata.subjectDistance ?? Infinity) < CLOSE_UP && !metadata.panorama });
   }
   shots = sortIntoHikes(shots);
   if (!shots.some((shot) => shot.position)) throw new Error('None of these photos says where it was taken. Turn on location in the camera app, and use the original files: many apps remove it when sharing.');
@@ -111,7 +119,9 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
   await report('map', 0, 1);
   let map: MapData = { trails: [], places: [] }, water: TerrainWater = { areas: [], rivers: [] };
   const { overpass = 'https://overpass-api.de/api/interpreter' } = options;
+  let streets: ReturnType<typeof parseStreets> = { main: [], side: [] }, buildingData = {};
   if (overpass) {
+    const groups = splitTrips(reliable);
     const ask = async (query: string, missing: string) => {
       try {
         const bytes = await fetchBytes(`${overpass}?data=${encodeURIComponent(query)}`);
@@ -123,9 +133,13 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
         return {};
       }
     };
-    map = parseOverpass(await ask(overpassQuery(reliable, radius), 'trails or place names'));
-    if (!pictures) water = parseWater(await ask(waterQuery(reliable, radius), 'lakes or rivers'));
+    map = parseOverpass(await ask(overpassQuery(groups, radius), 'trails or place names'));
+    if (!pictures) water = parseWater(await ask(waterQuery(groups, radius), 'lakes or rivers'));
+    if (options.streets) streets = parseStreets(await ask(streetQuery(groups, radius), 'streets'));
+    if (options.buildings) buildingData = await ask(buildingQuery(reliable), 'buildings');
   }
+
+  const ways = [...map.trails, ...streets.main, ...streets.side];
 
   // First every photo where it says it was taken, then the doubtful ones with what the others have shown.
   const total = shots.length;
@@ -171,7 +185,7 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
   };
   for (const shot of shots) {
     await report('aligning', aligned, total);
-    if (!shot.trusted) continue;
+    if (!shot.trusted || shot.closeUp) continue;
     const alignment = await align(shot, shot.position!);
     shot.sure = alignment !== null && isSure(alignment);
     if (!shot.sure) continue;
@@ -184,8 +198,10 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
     await report('aligning', aligned++, total);
     const error = compassError(shot), heading = shot.metadata.heading, guess = error !== undefined && heading !== undefined ? { heading: heading + error, within: 35 } : undefined;
     let best: { alignment: Alignment; place: LonLat } | null = null;
-    const nearby = whereabouts(shot, shots.filter(({ hike }) => hike === shot.hike), map.trails);
-    for (const place of [...(shot.position ? [shot.position] : []), ...nearby]) {
+    const nearby = whereabouts(shot, shots.filter(({ hike }) => hike === shot.hike), ways);
+    // Its own place has been tried already, unless there is something new to go by. Trying often enough finds a chance resemblance.
+    const own = shot.position && (guess || !shot.trusted) ? [shot.position] : [];
+    for (const place of shot.closeUp ? [] : [...own, ...nearby]) {
       signal?.throwIfAborted();
       if (shot.position && shot.metadata.altitude !== undefined && between(shot.position, place).distance > FAR) {
         // A chance resemblance somewhere else rarely comes with the right altitude.
@@ -205,13 +221,14 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
       warn(`${shot.file.name}: ${shot.position ? 'its position does not fit' : 'does not say where it was taken'}. Placed ${middle ? 'between the photos before and after' : 'beside another photo'}; it can be moved by hand.`);
       Object.assign(shot, { position: middle ?? other.position, moved: true, lost: !middle });
     }
+    if (!shot.sure && !shot.metadata.panorama && (shot.metadata.subjectDistance ?? Infinity) < PERHAPS_CLOSE_UP) shot.closeUp = true;
     subjects.delete(shot);
     if (!shot.sure && guess) shot.alignment = { heading: (guess.heading + 360) % 360, pitch: 0, roll: 0, score: 0, runnerUp: 0 };
   }
   await report('aligning', total, total);
 
   const stops = shots.map((shot) => shot.position!), hikes = [...new Set(shots.map(({ hike }) => hike))];
-  const routes = hikes.map((hike) => findRoute(shots.filter((shot) => shot.hike === hike && !shot.lost).map((shot) => shot.position!), map.trails));
+  const routes = hikes.map((hike) => findRoute(shots.filter((shot) => shot.hike === hike && !shot.lost).map((shot) => shot.position!), ways));
   const origin = centerOf(stops);
   const anchors: Anchor[] = [
     ...thin(stops, 25).map((place) => ({ ...place, zoom: maxZoom })),
@@ -241,20 +258,26 @@ export async function buildTerrain(photos: PhotoFile[], codec: ImageCodec, optio
       lens: alignment?.focal ? { ...shot.lens, focal: alignment.focal } : shot.lens,
       ...(metadata.localTime && { time: metadata.localTime }),
       directionFrom: shot.sure ? 'terrain' : metadata.heading === undefined ? 'none' : 'compass',
+      ...(shot.closeUp && { closeUp: true as const }),
       ...(shot.moved && { moved: true }),
     });
   }
   await report('pictures', shots.length, shots.length);
 
+  const buildings = parseBuildings(buildingData, heightAt);
+  if (buildings.length) files.set(BUILDINGS_PATH, new TextEncoder().encode(JSON.stringify(buildings)));
+  const lines = (all: LonLat[][]) => all.map((line) => flatten(subdivide(line, 30), heightAt));
   const described: TerrainHike[] = hikes.map((hike, index) => ({ ...hike, route: flatten(subdivide(routes[index], 15), heightAt) }));
   const manifest: TerrainManifest = {
-    format: TERRAIN_FORMAT, version: 1, title: options.title ?? titleOf(described), origin, imageType, tiles, hikes: described, photos: exported,
-    trails: map.trails.map((trail) => flatten(subdivide(trail, 30), heightAt)), water, places: chosen,
-    attribution: [...(options.attribution ?? [MAPTERHORN]), ...(map.trails.length || map.places.length || water.areas.length || water.rivers.length ? [OPENSTREETMAP] : [])],
+    format: TERRAIN_FORMAT, version: 1, title: options.title ?? titleOf(described, options.streets), origin, imageType, tiles, hikes: described, photos: exported,
+    trails: lines(map.trails), ...(streets.main.length + streets.side.length && { streets: { main: lines(streets.main), side: lines(streets.side) } }), ...(buildings.length && { buildings: BUILDINGS_PATH }), water, places: chosen,
+    attribution: [...(options.attribution ?? [MAPTERHORN]), ...(ways.length || buildings.length || map.places.length || water.areas.length || water.rivers.length ? [OPENSTREETMAP] : [])],
   };
   files.set('terrain.json', new TextEncoder().encode(JSON.stringify(manifest)));
   return { manifest, files };
 }
+
+export const BUILDINGS_PATH = 'buildings.json';
 
 const isSure = ({ score, runnerUp }: Alignment) => score > 0.18 && score - runnerUp > 0.06;
 
@@ -308,10 +331,11 @@ function whereabouts(shot: Shot, shots: Shot[], trails: LonLat[][]): LonLat[] {
   return thin(subdivide(way, SEARCH_SPACING / 4), Math.max(SEARCH_SPACING, length / MOST_SEARCHED));
 }
 
-export function titleOf(hikes: TerrainHike[]): string {
-  if (hikes.length > 1) return `${hikes.length} hikes`;
+/** Where there are streets, it may not have been a hike. */
+export function titleOf(hikes: TerrainHike[], streets = false): string {
+  if (hikes.length > 1) return `${hikes.length} ${streets ? 'trips' : 'hikes'}`;
   const [{ title, date }] = hikes;
-  return title === date ? `Hike on ${date}` : title;
+  return title === date ? `${streets ? 'Trip' : 'Hike'} on ${date}` : title;
 }
 
 /** Puts photos of the same named group or day together, in the order taken. */
@@ -331,7 +355,7 @@ function sortIntoHikes(shots: Shot[]): Shot[] {
   });
 }
 
-function limitConcurrency(fetchBytes: FetchBytes, most: number): FetchBytes {
+export function limitConcurrency(fetchBytes: FetchBytes, most: number): FetchBytes {
   let running = 0;
   const waiting: (() => void)[] = [];
   return async (url) => {
