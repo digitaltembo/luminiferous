@@ -1,6 +1,6 @@
 {
   "name": "@luminiferous/view",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "View point clouds, photo reconstructions, panoramas, photospheres and Gaussian splats in the browser",
   "license": "MIT",
   "type": "module",
