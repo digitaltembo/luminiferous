@@ -1,6 +1,6 @@
 {
   "name": "@luminiferous/build",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Photogrammetry in the browser: turn overlapping photos into camera poses and point clouds, accelerated by WebGPU",
   "license": "MIT",
   "type": "module",

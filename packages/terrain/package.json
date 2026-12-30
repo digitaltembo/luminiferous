@@ -1,6 +1,6 @@
 {
   "name": "@luminiferous/terrain",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Turn geotagged hike photos into a 3D terrain map with every photo in its place, as static files",
   "license": "MIT",
   "type": "module",
