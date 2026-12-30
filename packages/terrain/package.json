@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "luminiferous-terrain": "./dist/cli.js"
+    "luminiferous-terrain": "dist/cli.js"
   },
   "exports": {
     ".": {
