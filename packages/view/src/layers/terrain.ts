@@ -26,6 +26,8 @@ const PICTURE_DISTANCE = 100;
 const SYMBOL_ANGLE = 0.07, SMALLEST_SYMBOL = 1.5, LARGEST_SYMBOL = 900;
 /** Ground closer than this is not drawn under a photo: a few metres' error would let a crest hide the view that the photo shows. */
 const PHOTO_CLEARANCE = 60;
+/** A photo shown more strongly than this hides the cameras behind it. */
+const OPAQUE = 0.85;
 /** Full-size photos to keep in memory. Others load again when they are visited. */
 const MOST_PICTURES = 4;
 /** A close-up fills less of the view than other photos, to leave room for where it was taken. */
@@ -40,6 +42,8 @@ interface Station {
   head: Group;
   wire: MeshBasicMaterial;
   face: Mesh<BufferGeometry, MeshBasicMaterial>;
+  /** What can be clicked: the whole pyramid, as the face alone is thin from the side. Never drawn. */
+  target: Mesh<BufferGeometry, MeshBasicMaterial>;
   picture?: Mesh<BufferGeometry, MeshBasicMaterial>;
   loading?: Promise<void>;
   opacity: number;
@@ -149,7 +153,7 @@ export class TerrainLayer implements Layer {
   photoName(index: number): string { return this.stations[index].photo.name; }
 
   /**
-   * Whether photos can be corrected. While one is shown, dragging then turns it over the terrain, with Shift tilts it sideways,
+   * Whether photos can be corrected. While one is shown, dragging then turns it over the terrain, with Shift tilts it sideways, with Ctrl or Cmd turns the view instead,
    * the wheel changes its angle of view, and W, A, S and D walk (with Shift in larger steps).
    */
   get editing(): boolean { return this.isEditing; }
@@ -301,12 +305,17 @@ export class TerrainLayer implements Layer {
       downX = event.clientX;
       downY = event.clientY;
       if (!this.adjusting() || event.button !== 0) return;
+      if (event.ctrlKey || event.metaKey) {
+        if (!viewer.turnsOnTheSpot) event.stopImmediatePropagation(); // still on the way, where dragging would leave the photo
+        return;
+      }
       event.stopImmediatePropagation(); // otherwise the view would turn instead
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
       this.grabbed = { x: event.clientX, y: event.clientY, orientation: { ...this.stations[this.currentIndex].photo.orientation } };
     });
     listen('pointercancel', () => { this.grabbed = null; });
+    listen('contextmenu', (event) => { if (this.adjusting() && event.ctrlKey) event.preventDefault(); }); // Ctrl + click opens it on a Mac
     listen('wheel', (event) => {
       if (!this.adjusting()) return;
       event.preventDefault();
@@ -318,12 +327,13 @@ export class TerrainLayer implements Layer {
     listen('pointerup', (event) => {
       if (this.grabbed) { this.grabbed = null; event.stopImmediatePropagation(); return; }
       if (this.placing) {
-        if (Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
+        if (event.button !== 0 || Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
         const place = this.probe(event.clientX, event.clientY);
         if (place) this.finishPlacing(place);
         return;
       }
-      if (event.button !== 0 || Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
+      if (this.adjusting()) return; // a click must not go to another photo
+      if (event.button !== 0 || event.ctrlKey || Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return; // Ctrl + click is a right click on a Mac
       const hit = this.pick(event);
       if (hit >= 0) void this.goTo(hit);
     });
@@ -360,6 +370,7 @@ export class TerrainLayer implements Layer {
     this.viewedIndex = -1;
     station.visited = ++this.visits;
     this.hovered = -1;
+    viewer.canvas.style.cursor = '';
     viewer.emit('photochange', { index, name: station.photo.name });
     const distance = viewer.camera.position.distanceTo(station.position);
     const flight = viewer.flyTo(this.viewOf(station), { look: true, turn, arc: Math.min(1500, distance * 0.12), seconds: seconds ?? MathUtils.clamp(0.9 + Math.log10(1 + distance / 100), 1, 3) });
@@ -474,7 +485,7 @@ export class TerrainLayer implements Layer {
     const resting = this.lastEye.equals(camera.position);
     this.lastEye.copy(camera.position);
     let checks = resting ? 25 : 0;
-    const current = this.stations[this.currentIndex];
+    const current = this.stations[this.currentIndex], covered = this.photoCovers();
     if (current?.photo.closeUp && this.strength > 0) taken.push(this.pictureBox(current, camera, pixel)); // names of what a close-up hides would confuse
     for (const label of this.labels) {
       const { sprite, anchor, width, height } = label;
@@ -487,6 +498,8 @@ export class TerrainLayer implements Layer {
       sprite.visible = !label.hidden && depth > 30 && Math.abs(x) * pixel < tangent * camera.aspect * 1.1 && Math.abs(y) * pixel < tangent * 1.1 && !taken.some((other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
       if (!sprite.visible) continue;
       taken.push(box);
+      // Cameras behind a photo cannot be seen, so they must not cut into names in front of it. Mountains were checked above.
+      sprite.material.depthTest = !(covered && label.checked);
       // Nearer to the eye, so that the ground right around the place does not cover the name.
       sprite.position.copy(anchor).lerp(camera.position, 0.03);
       sprite.scale.set(width * pixel * depth * 0.97, height * pixel * depth * 0.97, 1);
@@ -548,7 +561,6 @@ export class TerrainLayer implements Layer {
     const { lens } = photo, perspective = lens.projection === 'perspective', symbol = new Group(), reach = perspective ? 0.8 * lens.focal! * Math.min(1, lens.aspect * 1.2) : 0.55;
     const surface = photo.closeUp ? card(lens.aspect) : photoSurface(lens, reach, perspective ? 1 : 48), corners = surface.getAttribute('position');
     const face = new Mesh(surface, new MeshBasicMaterial({ color: 0x8a94a6, side: DoubleSide, transparent: true, opacity: 0.92, fog: false }));
-    face.userData.photo = index;
     const head = new Group();
     head.quaternion.copy(quaternion);
     head.position.y = 0.75;
@@ -559,10 +571,14 @@ export class TerrainLayer implements Layer {
       const rods = [[a, b], [b, c], [c, d], [d, a], ...(photo.closeUp ? [] : [a, b, c, d].map((corner) => [new Vector3(), corner]))].map(([from, to]) => rod(from, to, photo.closeUp ? 0.02 : undefined));
       head.add(new Mesh(mergeGeometries(rods), wireMaterial));
     }
+    const target = new Mesh(photo.closeUp ? surface : solid(perspective ? surface : photoSurface(lens, reach, 16)), wireMaterial);
+    target.visible = false;
+    target.userData.photo = index;
+    head.add(target);
     symbol.add(new Mesh(rod(new Vector3(), new Vector3(0, 0.75, 0)), wireMaterial), head);
     symbol.position.copy(position);
     this.symbols.add(symbol);
-    return { photo, position, quaternion, symbol, head, wire: wireMaterial, face, opacity: 0, visited: 0 };
+    return { photo, position, quaternion, symbol, head, wire: wireMaterial, face, target, opacity: 0, visited: 0 };
   }
 
   private label(place: TerrainPlace): Label {
@@ -630,7 +646,9 @@ export class TerrainLayer implements Layer {
 
   private pick(event: PointerEvent): number {
     if (!this.viewer || !this.symbols.visible) return -1;
-    const [hit] = this.rayThrough(event.clientX, event.clientY).intersectObjects(this.stations.filter(({ symbol }) => symbol.visible).map(({ face }) => face), false);
+    const raycaster = this.rayThrough(event.clientX, event.clientY), picture = this.stations[this.currentIndex]?.picture;
+    if (picture && picture.material.opacity > OPAQUE && raycaster.intersectObject(picture, false).length) return -1; // what cannot be seen cannot be chosen
+    const [hit] = raycaster.intersectObjects(this.stations.filter(({ symbol }) => symbol.visible).map(({ target }) => target), false);
     return hit ? (hit.object.userData.photo as number) : -1;
   }
 
@@ -722,6 +740,16 @@ function rod(from: Vector3, to: Vector3, radius = 0.008): BufferGeometry {
   const ring = [0, 1, 2].map((i) => across.clone().multiplyScalar(Math.cos((i * 2 * Math.PI) / 3)).addScaledVector(other, Math.sin((i * 2 * Math.PI) / 3)).multiplyScalar(radius));
   const geometry = new BufferGeometry().setFromPoints([...ring.map((offset) => from.clone().add(offset)), ...ring.map((offset) => to.clone().add(offset))]);
   geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4, 2, 0, 5, 0, 3, 5]);
+  return geometry;
+}
+
+/** Everything between a surface and the origin, as walls from the origin to each edge. */
+function solid(surface: BufferGeometry): BufferGeometry {
+  const corners = [...surface.getIndex()!.array], origin = surface.getAttribute('position').count, positions = [...surface.getAttribute('position').array, 0, 0, 0], walls: number[] = [];
+  for (let i = 0; i < corners.length; i += 3) for (const [from, to] of [[0, 1], [1, 2], [2, 0]]) walls.push(origin, corners[i + from], corners[i + to]);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
+  geometry.setIndex([...corners, ...walls]);
   return geometry;
 }
 

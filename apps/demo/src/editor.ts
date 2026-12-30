@@ -12,12 +12,16 @@ type Field = (typeof FIELDS)[number]['id'];
 const STYLE = `
 #editor { position: fixed; top: 16px; right: 16px; width: 17rem; box-sizing: border-box; padding: 12px; display: grid; gap: 10px; max-height: calc(100dvh - 120px); overflow: auto; background: #1c1f25ee; border: 1px solid #343944; border-radius: 10px; }
 #editor[hidden] { display: none; }
+@media (max-width: 760px) { #editor { top: 100px; max-height: calc(100dvh - 330px); } }
 #editor p { margin: 0; font-size: 0.85rem; color: #b9c0cc; }
 #editor label { display: grid; grid-template-columns: 1fr 7rem 1rem; gap: 6px; align-items: center; }
-#editor input, #editor select { font: inherit; color: inherit; background: #2a2e36; border: 1px solid #414753; border-radius: 6px; padding: 3px 6px; min-width: 0; width: 100%; box-sizing: border-box; }
+#editor .caption { grid-template-columns: 1fr; gap: 4px; }
+#editor textarea { resize: vertical; min-height: 2.8em; }
+#editor input, #editor select, #editor textarea { font: inherit; color: inherit; background: #2a2e36; border: 1px solid #414753; border-radius: 6px; padding: 3px 6px; min-width: 0; width: 100%; box-sizing: border-box; }
 #editor .row { display: flex; flex-wrap: wrap; gap: 8px; }
 `;
 const degrees = (radians: number) => (radians * 180) / Math.PI;
+const VIEW_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
 const isUncertain = ({ directionFrom, closeUp }: TerrainPhoto) => !closeUp && (directionFrom === 'compass' || directionFrom === 'none');
 
 export interface Editor { readonly open: boolean; /** Applies a number that is still being typed. */ finish(): Promise<void>; toggle(): void; close(): void }
@@ -40,6 +44,16 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   const closeUp = make('input', { type: 'checkbox', onchange: () => { if (terrain && current()) terrain.adjustPhoto(terrain.currentPhoto, { closeUp: closeUp.checked }); } }), closeUpRow = make('label', { title: 'Shows something nearby rather than the landscape. It then stands on the map as a card.' });
   closeUpRow.append('Close-up', closeUp);
   fields.append(closeUpRow);
+  // Kept as it is typed, so that saving cannot miss it.
+  const caption = make('textarea', { rows: 2, placeholder: 'Shown with the photo', oninput: () => {
+    const photo = current(), text = caption.value.trim() || undefined;
+    if (!terrain || !photo) return;
+    const original = originals.get(photo);
+    if (original) original.caption = text; // Undo is for the position and direction
+    terrain.adjustPhoto(terrain.currentPhoto, { caption: text });
+  } }), captionRow = make('label', { className: 'caption' });
+  captionRow.append('Caption', caption);
+  fields.prepend(captionRow);
   const place = make('button', { type: 'button', textContent: 'Place on map', onclick: () => void placeOnMap() });
   const undo = make('button', { type: 'button', textContent: 'Undo', title: 'Put this photo back as it was', onclick: () => restore() }), done = make('button', { type: 'button', textContent: 'Done', onclick: () => editor.close() });
   const row = make('div', { className: 'row' });
@@ -61,20 +75,24 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
     choice.replaceChildren(new Option('Choose a photo…', '-1'), ...photos.map((item, index) => new Option(name(item, index), String(index))));
     choice.value = String(terrain.currentPhoto);
     const uncertain = photos.filter(isUncertain).length;
-    help.textContent = photo ? 'Drag the photo until it fits the terrain. Shift + drag tilts it, the wheel changes its size, and W A S D walk (with Shift faster).'
+    help.textContent = photo ? `Drag the photo until it fits the terrain. Shift + drag tilts it, ${VIEW_KEY} + drag looks around, the wheel changes its size, and W A S D walk (with Shift faster).`
       : uncertain ? `${uncertain} photo${uncertain > 1 ? 's' : ''} marked ⚠ could not be matched to the terrain.` : 'All photos were matched to the terrain.';
     fields.style.display = photo ? 'grid' : 'none';
     place.hidden = !photo;
     undo.hidden = !photo || JSON.stringify(photo) === JSON.stringify(originals.get(photo) ?? photo);
     if (!photo) return;
     closeUp.checked = Boolean(photo.closeUp);
+    if (document.activeElement !== caption) caption.value = photo.caption ?? '';
     const { orientation, lens } = photo, width = lens.projection === 'perspective' ? 2 * degrees(Math.atan(0.5 / lens.focal!)) : lens.width!;
     const values: Record<Field, string> = { heading: orientation.heading.toFixed(1), pitch: orientation.pitch.toFixed(1), roll: orientation.roll.toFixed(1), width: width.toFixed(1), height: photo.height.toFixed(1), lat: photo.lat.toFixed(5), lon: photo.lon.toFixed(5) };
     for (const [id, input] of inputs) if (document.activeElement !== input) input.value = values[id];
   }
 
   /** Remember how a photo was before its first correction. */
-  function remember(photo: TerrainPhoto) { if (!originals.has(photo)) originals.set(photo, structuredClone(photo)); }
+  function remember(photo: TerrainPhoto) {
+    if (!originals.has(photo)) originals.set(photo, structuredClone(photo));
+    if (!before.has(photo)) before.set(photo, `${photo.lon} ${photo.lat}`);
+  }
 
   async function finish() {
     if (!typing) return;
@@ -135,7 +153,7 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   choice.onchange = () => { const index = Number(choice.value); if (index >= 0) void terrain?.goTo(index); else terrain?.leave(); };
   viewer.on('photochange', () => {
     void finish();
-    if (document.activeElement instanceof HTMLInputElement && fields.contains(document.activeElement)) document.activeElement.blur(); // to show the next photo's number
+    if (document.activeElement instanceof HTMLElement && fields.contains(document.activeElement)) document.activeElement.blur(); // to show what the next photo has
     const photo = current();
     if (terrain && photo) { remember(photo); before.set(photo, `${photo.lon} ${photo.lat}`); }
     refresh();

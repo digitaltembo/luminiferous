@@ -23,19 +23,20 @@ export class LookControls {
   constructor(camera: PerspectiveCamera, element: HTMLElement) {
     this.camera = camera;
     this.element = element;
-    const on = <K extends keyof HTMLElementEventMap>(type: K, handler: (event: HTMLElementEventMap[K]) => void) =>
-      element.addEventListener(type, (event) => { if (this.enabled) handler(event as HTMLElementEventMap[K]); }, { signal: this.abort.signal, passive: false });
+    const on = <K extends keyof HTMLElementEventMap>(type: K, handler: (event: HTMLElementEventMap[K]) => void, always = false) =>
+      element.addEventListener(type, (event) => { if (this.enabled || always) handler(event as HTMLElementEventMap[K]); }, { signal: this.abort.signal, passive: false });
     on('pointerdown', (event) => {
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       element.setPointerCapture(event.pointerId);
       this.velocityYaw = this.velocityPitch = 0;
     });
     on('pointermove', (event) => this.move(event));
-    for (const type of ['pointerup', 'pointercancel'] as const) on(type, (event) => { this.pointers.delete(event.pointerId); });
+    // Releases count even when disabled, as a click may start a flight. Otherwise the view would keep turning with the pointer afterwards.
+    for (const type of ['pointerup', 'pointercancel'] as const) on(type, (event) => { this.pointers.delete(event.pointerId); }, true);
     on('wheel', (event) => { event.preventDefault(); this.zoom(Math.exp(event.deltaY * 0.001)); });
     on('keydown', (event) => { if (event.key.startsWith('Arrow')) { this.keys.add(event.key); event.preventDefault(); } });
-    on('keyup', (event) => { this.keys.delete(event.key); });
-    on('blur', () => this.keys.clear());
+    on('keyup', (event) => { this.keys.delete(event.key); }, true);
+    on('blur', () => this.keys.clear(), true);
   }
 
   lookAt(yaw: number, pitch: number): void {

@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="Luminiferous logo: a lit candle" width="128">
+
 # Luminiferous 
 
 Three interrelated Typescript libraries for playing with Light and Space.

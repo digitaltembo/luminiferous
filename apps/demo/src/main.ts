@@ -1,9 +1,11 @@
 import { findNoise, reconstruct, removePoints, toColmap, toLum, toPly, type Reconstruction, type Stage } from '@luminiferous/build';
-import { addPictures, buildTerrainInWorker, mergeTerrains, removePictures, readTerrain, toZip, type TerrainExport, type TerrainStage } from '@luminiferous/terrain';
+import { addPictures, buildTerrainInWorker, mergeTerrains, removePictures, readTerrain, titleOf, toZip, type TerrainExport, type TerrainStage } from '@luminiferous/terrain';
 import sitePage from '@luminiferous/terrain/site/index.html?raw';
+import siteIcon from '@luminiferous/terrain/site/favicon.ico?inline';
 import siteHeaders from '@luminiferous/terrain/site/_headers?raw';
 import { createEditor } from './editor.ts';
-import { listHikes, syncHikes } from '../../../packages/terrain/page/hikes.ts';
+import { describePhoto, listHikes, syncHikes } from '../../../packages/terrain/page/hikes.ts';
+import { tellSpots } from '../../../packages/terrain/page/spot.ts';
 import { PhotoSceneLayer, PointCloudLayer, TerrainLayer, Viewer, type Layer } from '@luminiferous/view';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -49,9 +51,11 @@ function show(layer: Layer) {
   element('terrain-tools').hidden = !terrain;
   element('photo-strength').hidden = true;
   listHikes(element('hikes'), terrain);
+  element('about').hidden = !terrain;
+  element('caption').hidden = terrain !== null;
+  if (terrain) describe(terrain);
   element('credits').hidden = !terrain;
   element('credits').replaceChildren(...(terrain?.manifest.attribution ?? []).map(({ text, url }) => Object.assign(document.createElement('a'), { textContent: text, href: url, target: '_blank', rel: 'noopener' })));
-  element('probe').textContent = '';
   element('sparse-label').hidden = !scene || scene.clouds.length < 2;
   element('size-label').hidden = clouds.length === 0;
   const viewing = address !== null;
@@ -67,7 +71,7 @@ function show(layer: Layer) {
   element<HTMLInputElement>('size').value = '0';
   element<HTMLInputElement>('cameras').checked = true;
   element<HTMLInputElement>('sparse').checked = false;
-  element('caption').textContent = scene || terrain ? `${(scene ?? terrain)!.photoCount} photos` : '';
+  element('caption').textContent = scene ? `${scene.photoCount} photos` : '';
   element('trails-name').textContent = terrain?.manifest.streets ? 'Streets' : 'Trails';
   element('buildings-label').hidden = !terrain?.hasBuildings;
   for (const id of ['trails', 'names', 'buildings']) element<HTMLInputElement>(id).checked = true;
@@ -77,7 +81,31 @@ function show(layer: Layer) {
 const photoScene = () => viewer.layers.find((layer): layer is PhotoSceneLayer | TerrainLayer => layer instanceof PhotoSceneLayer || layer instanceof TerrainLayer);
 const terrainLayer = () => viewer.layers.find((layer): layer is TerrainLayer => layer instanceof TerrainLayer);
 
-const editor = createEditor(viewer, terrainLayer, () => {}, () => { element<HTMLInputElement>('strength').value = String(terrainLayer()?.photoOpacity ?? 1); });
+/** Shows the title of a map, and the photo one is at. */
+function describe(terrain: TerrainLayer) {
+  const index = terrain.currentPhoto, title = element<HTMLInputElement>('title');
+  if (document.activeElement !== title) title.value = terrain.manifest.title;
+  element('photo-caption').textContent = terrain.manifest.photos[index]?.caption ?? '';
+  element('photo-name').textContent = index < 0 ? `${terrain.photoCount} photos` : terrain.photoName(index);
+  element('photo-facts').textContent = index < 0 ? '' : describePhoto(terrain, index);
+}
+const describeCurrent = () => { const terrain = terrainLayer(); if (terrain) describe(terrain); };
+
+const titleInput = element<HTMLInputElement>('title');
+titleInput.readOnly = address !== null;
+// Kept as it is typed, so that saving cannot miss it.
+titleInput.oninput = () => { const terrain = terrainLayer(), title = titleInput.value.trim(); if (terrain && title) terrain.manifest.title = title; };
+let titleBefore = '';
+titleInput.onfocus = () => { titleBefore = titleInput.value; };
+titleInput.onblur = () => describeCurrent();
+titleInput.onkeydown = ({ key, isComposing }) => {
+  if (isComposing || (key !== 'Enter' && key !== 'Escape')) return;
+  const terrain = terrainLayer();
+  if (key === 'Escape' && terrain) terrain.manifest.title = titleBefore;
+  titleInput.blur();
+};
+
+const editor = createEditor(viewer, terrainLayer, describeCurrent, () => { element<HTMLInputElement>('strength').value = String(terrainLayer()?.photoOpacity ?? 1); });
 element('edit').onclick = () => editor.toggle();
 
 type Mode = 'build' | 'hike' | 'add-hike' | 'view' | 'auto';
@@ -122,7 +150,8 @@ async function mapHike(files: File[], onto?: TerrainLayer) {
       },
       onWarning: (message) => { warnings.push(message); },
     });
-    const result = onto ? mergeTerrains([await exportOf(onto), added]) : added;
+    const { title, hikes, streets } = onto?.manifest ?? added.manifest, named = title !== titleOf(hikes, Boolean(streets));
+    const result = onto ? mergeTerrains([await exportOf(onto), added], named ? title : undefined) : added;
     controller.signal.throwIfAborted();
     viewer.clear();
     current = null;
@@ -184,7 +213,7 @@ async function toggleSatellite(layer: TerrainLayer) {
 async function saveHike(layer: TerrainLayer) {
   await editor.finish();
   const { files } = await exportOf(layer), encoder = new TextEncoder();
-  download('hike.zip', toZip(new Map([...files, ['index.html', encoder.encode(sitePage)], ['_headers', encoder.encode(siteHeaders)]])));
+  download('hike.zip', toZip(new Map([...files, ['index.html', encoder.encode(sitePage)], ['favicon.ico', Uint8Array.from(atob(siteIcon.split(',')[1]), (letter) => letter.charCodeAt(0))], ['_headers', encoder.encode(siteHeaders)]])));
   const corrected = layer.manifest.photos.filter((photo) => photo.directionFrom === 'manual').length;
   say(`Saved ${layer.photoCount} photos${corrected ? `, ${corrected} corrected by hand` : ''}.`, 8);
 }
@@ -311,17 +340,9 @@ element('trails').onchange = (event) => { const terrain = terrainLayer(); if (te
 element('names').onchange = (event) => { const terrain = terrainLayer(); if (terrain) terrain.showNames = (event.target as HTMLInputElement).checked; };
 element('buildings').onchange = (event) => { const terrain = terrainLayer(); if (terrain) terrain.showBuildings = (event.target as HTMLInputElement).checked; };
 element('strength').oninput = (event) => { const terrain = terrainLayer(); if (terrain) terrain.photoOpacity = Number((event.target as HTMLInputElement).value); };
-let probing = 0;
-viewer.canvas.addEventListener('pointermove', (event) => {
-  cancelAnimationFrame(probing); // at most once per frame
-  if (terrainLayer() && !event.buttons) probing = requestAnimationFrame(() => probe(event));
-});
-function probe(event: PointerEvent) {
-  const place = terrainLayer()?.probe(event.clientX, event.clientY);
-  element('probe').textContent = place ? `${place.height.toFixed(0)} m above sea · ${place.distance < 1000 ? `${place.distance.toFixed(0)} m` : `${(place.distance / 1000).toFixed(1)} km`} away` : '';
-}
+tellSpots(viewer.canvas, element('spot'), terrainLayer);
 viewer.on('photochange', ({ index }) => { element('photo-strength').hidden = index < 0 || !terrainLayer(); });
-viewer.on('photochange', ({ index, name }) => { element('caption').textContent = index < 0 ? `${photoScene()?.photoCount ?? 0} photos` : name; });
+viewer.on('photochange', ({ index, name }) => { if (terrainLayer()) describeCurrent(); else element('caption').textContent = index < 0 ? `${photoScene()?.photoCount ?? 0} photos` : name; });
 
 viewer.on('viewchange', () => {
   const scene = photoScene(), terrain = terrainLayer();

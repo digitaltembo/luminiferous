@@ -25,6 +25,8 @@ export interface TerrainPhoto extends LonLat {
   directionFrom: 'terrain' | 'compass' | 'manual' | 'none';
   /** Shows something right in front of the camera rather than the landscape, so it stands on the map as a card. */
   closeUp?: true;
+  /** Words to show with it, written by hand. Plain text, perhaps of several lines. */
+  caption?: string;
   /** The position in the file did not fit; this one was worked out from the picture or the photos around it. */
   moved?: boolean;
 }

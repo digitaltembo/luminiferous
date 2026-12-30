@@ -1,5 +1,6 @@
 /** The page exported with every hike. It only shows; the part of its address after `#` follows the view, for sharing. */
-import { listHikes, syncHikes } from './hikes.ts';
+import { describePhoto, listHikes, syncHikes } from './hikes.ts';
+import { tellSpots } from './spot.ts';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -16,9 +17,9 @@ try {
   element('menu').hidden = element('hikes').hidden;
   element('menu-name').textContent = manifest.streets ? 'Trips' : 'Hikes';
   viewer.on('photochange', ({ index }) => {
-    const photo = manifest.photos[index];
-    element('strength-label').hidden = !photo;
-    element('caption').textContent = photo ? `${index + 1} of ${terrain.photoCount} · ${photo.time ? `${manifest.hikes.length > 1 ? `${photo.time.slice(0, 10)} ` : ''}${photo.time.slice(11, 16)} · ` : ''}${Math.round(photo.height)} m` : summary;
+    element('strength-label').hidden = index < 0;
+    element('words').textContent = manifest.photos[index]?.caption ?? '';
+    element('caption').textContent = index < 0 ? summary : describePhoto(terrain, index);
   });
   element('previous').onclick = () => void terrain.step('left');
   element('next').onclick = () => void terrain.step('right');
@@ -38,6 +39,7 @@ try {
     element<HTMLInputElement>('buildings').checked = terrain.showBuildings;
     element<HTMLInputElement>('strength').value = String(terrain.photoOpacity);
   });
+  tellSpots(viewer.canvas, element('spot'), () => terrain);
   viewer.add(terrain);
   viewer.followAddress();
   Object.assign(globalThis, { viewer, terrain });

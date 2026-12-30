@@ -8,7 +8,7 @@ heights/{z}/{x}/{y}.bin         ground heights
 imagery/{z}/{x}/{y}.webp        aerial pictures, 512 × 512 (optional; extension: imageType)
 buildings.json                  buildings (optional)
 photos/001.jpg, 001-small.jpg   photos and thumbnails, upright
-index.html, _headers            the page (optional)
+index.html, favicon.ico, _headers   the page (optional)
 ```
 
 ## terrain.json
@@ -37,6 +37,7 @@ Each photo has `name`, `hike` (index into `hikes`), `image`, `thumbnail`, `lon`,
 - `lens`: `projection` and `aspect` (width / height). For `perspective`, `focal` is the focal length over the picture's width. For `equirectangular`, `width` and `height` are the angles covered and `top` is the angle of the upper edge above the horizon.
 - `directionFrom`: `terrain` when matched to the landscape, `manual` when corrected by hand, else `compass` or `none`.
 - `closeUp`: true for something right in front of the camera. It is shown as a card instead of over the terrain.
+- `caption`: words to show with the photo, as plain text.
 - `moved`: true when the recorded position did not fit and another was found.
 
 ## Height tiles

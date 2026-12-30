@@ -326,6 +326,9 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Whether dragging turns the view on the spot, as at a photo once the camera has arrived. */
+  get turnsOnTheSpot(): boolean { return this.look.enabled; }
+
   /** From now on, turn on the spot. */
   private standHere() {
     const { pitch, yaw } = turnOf(this.camera);

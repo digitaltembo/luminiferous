@@ -22,7 +22,7 @@ const template = readFileSync(packagePath('terrain/page/index.html'), 'utf8'), s
 if (!template.includes(slot) || app.code.includes('</script')) throw new Error('Cannot put app.ts into the page.');
 mkdirSync(packagePath('terrain/site'));
 writeFileSync(packagePath('terrain/site/index.html'), template.replace(slot, () => app.code.trim()));
-copyFileSync(packagePath('terrain/page/_headers'), packagePath('terrain/site/_headers'));
+for (const name of ['_headers', 'favicon.ico']) copyFileSync(packagePath(`terrain/page/${name}`), packagePath(`terrain/site/${name}`));
 
 writeFileSync(packagePath('view/cdn/LICENSES.txt'), `This bundle contains the following software.
 

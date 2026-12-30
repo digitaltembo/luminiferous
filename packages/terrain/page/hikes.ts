@@ -21,3 +21,9 @@ export function listHikes(list: HTMLElement, terrain: TerrainLayer | null): void
 export function syncHikes(list: HTMLElement, terrain: TerrainLayer): void {
   list.querySelectorAll('input').forEach((show, index) => { show.checked = terrain.isHikeVisible(index); });
 }
+
+/** What to say about a photo: its number, when it was taken and how high. */
+export function describePhoto({ manifest: { photos, hikes } }: TerrainLayer, index: number): string {
+  const { time, height } = photos[index];
+  return [`${index + 1} of ${photos.length}`, time && `${hikes.length > 1 ? `${time.slice(0, 10)} ` : ''}${time.slice(11, 16)}`, `${Math.round(height)} m`].filter(Boolean).join(' · ');
+}

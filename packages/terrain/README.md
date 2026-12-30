@@ -51,7 +51,15 @@ Downloaded map data is kept in `~/.cache/luminiferous-terrain` (in browsers, in 
 
 ### Correcting photos
 
-Photos drawn in yellow could not be matched to the terrain. Exported sites only show. To correct one, open its zip in the demo with "View a file" and press "Edit photos". Drag a photo over the terrain until it fits, or place it on the map, and save the site again. Building again from the photos starts afresh, but `--with` keeps corrections.
+Photos drawn in yellow could not be matched to the terrain. Exported sites only show. To correct one, open its zip in the demo with "View a file" and press "Edit photos". Drag a photo over the terrain until it fits (with Ctrl, or Cmd on a Mac, dragging looks around instead), or place it on the map, and save the site again. Building again from the photos starts afresh, but `--with` keeps corrections and captions.
+
+### Captions
+
+While editing in the demo, write a caption for the photo you are at in the "Edit photos" panel. The exported page shows it under the title. In `terrain.json` it is the `caption` of a photo.
+
+### Heights and distances
+
+Right-click the terrain, or hold a finger on it, to see how high it is there and how far away.
 
 ### Sharing a view
 

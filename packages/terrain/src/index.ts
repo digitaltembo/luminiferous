@@ -1,4 +1,4 @@
-export { buildTerrain } from './build.ts';
+export { buildTerrain, titleOf } from './build.ts';
 export type { PhotoFile, TerrainExport, TerrainOptions, TerrainStage } from './build.ts';
 export type { DetailArea } from './tiles.ts';
 export { buildTerrainInWorker } from './worker-client.ts';

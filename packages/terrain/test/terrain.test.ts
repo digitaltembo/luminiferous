@@ -314,7 +314,9 @@ describe('matching photos to the terrain', () => {
 
     const reopened = await readTerrain(together.manifest, async (path) => new Blob([together.files.get(path) as Uint8Array<ArrayBuffer>]));
     expect([...reopened.files.keys()].sort()).toEqual([...together.files.keys()].sort());
+    reopened.manifest.photos[0].caption = 'The hut';
     const { manifest, files } = mergeTerrains([reopened, second]);
+    expect(manifest.photos.map(({ caption }) => caption).filter(Boolean)).toEqual(['The hut']);
     expect(manifest.hikes.map(({ title }) => title)).toEqual(['2026-07-07', '2026-07-08', 'Alone']);
     expect(manifest.photos.map(({ name, hike }) => [name, hike])).toEqual([['c.jpg', 0], ['a.jpg', 1], ['b.jpg', 1], ['d.jpg', 2], ['lost.jpg', 2]]);
     // Kept beside another photo, to be placed by hand, but not part of the way walked.
