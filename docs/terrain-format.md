@@ -8,7 +8,7 @@ heights/{z}/{x}/{y}.bin         ground heights
 imagery/{z}/{x}/{y}.webp        aerial pictures, 512 × 512 (optional; extension: imageType)
 buildings.json                  buildings (optional)
 photos/001.jpg, 001-small.jpg   photos and thumbnails, upright
-index.html, app.js, _headers    the page (optional)
+index.html, _headers            the page (optional)
 ```
 
 ## terrain.json

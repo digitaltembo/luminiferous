@@ -73,6 +73,7 @@ export class TerrainLayer implements Layer {
   private labels: Label[] = [];
   private viewer?: Viewer;
   private currentIndex = -1;
+  private viewedIndex = -1;
   private hovered = -1;
   private strength = 1;
   private isEditing = false;
@@ -238,12 +239,15 @@ export class TerrainLayer implements Layer {
     if (!visible && this.stations[this.currentIndex]?.photo.hike === index) this.leave();
     this.viewer?.requestRender();
   }
+  /** Index of the hike that `viewHike` went to last, or −1 after visiting a photo or going back to the start. */
+  get viewedHike(): number { return this.viewedIndex; }
   /** Fly to where a whole hike can be seen. */
   async viewHike(index: number): Promise<void> {
     const box = new Box3().setFromPoints(this.stations.filter(({ photo }) => photo.hike === index).map(({ position }) => position));
     if (box.isEmpty()) return;
     const { view, target } = viewOver(box);
     this.forgetPhoto();
+    this.viewedIndex = index;
     await this.viewer?.flyTo(view, { target });
   }
 
@@ -345,7 +349,7 @@ export class TerrainLayer implements Layer {
       event.stopImmediatePropagation(); // otherwise the view would turn as well
       void this.step(event.key === 'ArrowLeft' ? 'left' : 'right');
     });
-    this.cleanup.push(viewer.on('interact', () => this.forgetPhoto()));
+    this.cleanup.push(viewer.on('interact', () => this.forgetPhoto()), viewer.on('reset', () => { this.viewedIndex = -1; }));
   }
 
   /** Fly to where a photo was taken and show it over the terrain. From there, dragging looks around. */
@@ -353,6 +357,7 @@ export class TerrainLayer implements Layer {
     const station = this.stations[index], { viewer } = this;
     if (!station || !viewer) return;
     this.currentIndex = index;
+    this.viewedIndex = -1;
     station.visited = ++this.visits;
     this.hovered = -1;
     viewer.emit('photochange', { index, name: station.photo.name });

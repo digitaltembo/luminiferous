@@ -21,6 +21,8 @@ export interface ViewerEvents {
   layeradd: Layer;
   /** The user started moving the camera. */
   interact: undefined;
+  /** `resetView` was called. */
+  reset: undefined;
   /** The camera came to rest, or something was hidden or shown. `link` is what `viewer.link` gives. */
   viewchange: { link: string };
 }
@@ -160,6 +162,7 @@ export class Viewer {
   resetView(): Promise<void> {
     const layer = this.layers[this.layers.length - 1];
     if (!layer) return Promise.resolve();
+    this.emit('reset', undefined);
     if (layer.navigation === 'look') { this.look.lookAt(0, 0); return Promise.resolve(); }
     const { view, target } = this.framing(layer);
     return this.flyTo(view, { target });

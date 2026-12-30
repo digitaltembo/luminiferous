@@ -1,5 +1,5 @@
 /** Bundles each package into `cdn/`: minified files that run from a <script type="module"> with nothing to install. */
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 
@@ -14,14 +14,17 @@ for (const [name, entry] of [['build', 'index'], ['build', 'worker'], ['view', '
   for (const file of output) if (file.type === 'chunk') console.log(`packages/${name}/cdn/${file.fileName}  ${(file.code.length / 1024).toFixed(0)} KB`);
 }
 
-// The page that `@luminiferous/terrain` puts beside each hike.
+// The page that `@luminiferous/terrain` puts beside each hike: one file, which loads the viewer from a CDN.
 rmSync(packagePath('terrain/site'), { recursive: true, force: true });
-const page = await rolldown({ input: { app: packagePath('terrain/page/app.ts') }, platform: 'browser' });
-const { output: [app] } = await page.write({ dir: packagePath('terrain/site'), format: 'es', minify: true, codeSplitting: false, entryFileNames: '[name].js' });
-console.log(`packages/terrain/site/app.js  ${(app.code.length / 1024).toFixed(0)} KB`);
-for (const name of ['index.html', '_headers']) copyFileSync(packagePath(`terrain/page/${name}`), packagePath(`terrain/site/${name}`));
+const page = await rolldown({ input: packagePath('terrain/page/app.ts'), platform: 'browser', external: ['@luminiferous/view'] });
+const { output: [app] } = await page.generate({ format: 'es', codeSplitting: false });
+const template = readFileSync(packagePath('terrain/page/index.html'), 'utf8'), slot = '/* app.ts */';
+if (!template.includes(slot) || app.code.includes('</script')) throw new Error('Cannot put app.ts into the page.');
+mkdirSync(packagePath('terrain/site'));
+writeFileSync(packagePath('terrain/site/index.html'), template.replace(slot, () => app.code.trim()));
+copyFileSync(packagePath('terrain/page/_headers'), packagePath('terrain/site/_headers'));
 
-for (const file of ['view/cdn/LICENSES.txt', 'terrain/site/LICENSES.txt']) writeFileSync(packagePath(file), `This bundle contains the following software.
+writeFileSync(packagePath('view/cdn/LICENSES.txt'), `This bundle contains the following software.
 
 == three.js, https://github.com/mrdoob/three.js ==
 

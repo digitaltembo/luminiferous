@@ -20,7 +20,7 @@ const STYLE = `
 const degrees = (radians: number) => (radians * 180) / Math.PI;
 const isUncertain = ({ directionFrom, closeUp }: TerrainPhoto) => !closeUp && (directionFrom === 'compass' || directionFrom === 'none');
 
-export interface Editor { readonly open: boolean; toggle(): void; close(): void }
+export interface Editor { readonly open: boolean; /** Applies a number that is still being typed. */ finish(): Promise<void>; toggle(): void; close(): void }
 
 /** `onChange` is told after every correction, and `onToggle` when the panel opens or closes, which changes how strongly photos are shown. */
 export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | undefined, onChange: () => void, onToggle: () => void): Editor {
@@ -32,7 +32,7 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   const fields = make('div');
   fields.style.cssText = 'display: grid; gap: 6px';
   for (const { id, label, unit, step } of FIELDS) {
-    const row = make('label'), input = make('input', { type: 'number', step: String(step), onchange: () => void apply(id, input.valueAsNumber) });
+    const row = make('label'), input = make('input', { type: 'number', step: String(step), oninput: () => { if (terrain) typing = { field: id, index: terrain.currentPhoto }; }, onchange: () => void finish() });
     inputs.set(id, input);
     row.append(label, input, unit);
     fields.append(row);
@@ -49,6 +49,8 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   document.body.append(panel);
 
   let terrain: TerrainLayer | undefined, strengthBefore = 1, routeTimer = 0;
+  /** The field being typed in, and the photo it is meant for, which may no longer be the current one. */
+  let typing: { field: Field; index: number } | null = null;
   const originals = new Map<TerrainPhoto, TerrainPhoto>();
   const current = () => (terrain && terrain.currentPhoto >= 0 ? terrain.manifest.photos[terrain.currentPhoto] : undefined);
   const name = (photo: TerrainPhoto, index: number) => `${isUncertain(photo) ? '⚠ ' : ''}${index + 1}. ${photo.time?.slice(0, 16).replace('T', ' ') ?? photo.name}${photo.directionFrom === 'manual' ? ' ✎' : ''}`;
@@ -74,10 +76,17 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
   /** Remember how a photo was before its first correction. */
   function remember(photo: TerrainPhoto) { if (!originals.has(photo)) originals.set(photo, structuredClone(photo)); }
 
-  async function apply(field: Field, value: number) {
-    const photo = current();
+  async function finish() {
+    if (!typing) return;
+    const { field, index } = typing;
+    typing = null;
+    await apply(field, inputs.get(field)!.valueAsNumber, index);
+  }
+
+  async function apply(field: Field, value: number, index: number) {
+    const photo = terrain?.manifest.photos[index];
     if (!terrain || !photo || !Number.isFinite(value)) return refresh();
-    const index = terrain.currentPhoto, { orientation, lens } = photo;
+    const { orientation, lens } = photo;
     if (field === 'lat' || field === 'lon') await terrain.movePhoto(index, { lon: photo.lon, lat: photo.lat, [field]: value }).catch((error: Error) => { help.textContent = error.message; });
     else if (field === 'height') terrain.adjustPhoto(index, { height: value });
     else if (field !== 'width') terrain.adjustPhoto(index, { orientation: { ...orientation, [field]: field === 'heading' ? ((value % 360) + 360) % 360 : value } });
@@ -125,6 +134,8 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
 
   choice.onchange = () => { const index = Number(choice.value); if (index >= 0) void terrain?.goTo(index); else terrain?.leave(); };
   viewer.on('photochange', () => {
+    void finish();
+    if (document.activeElement instanceof HTMLInputElement && fields.contains(document.activeElement)) document.activeElement.blur(); // to show the next photo's number
     const photo = current();
     if (terrain && photo) { remember(photo); before.set(photo, `${photo.lon} ${photo.lat}`); }
     refresh();
@@ -132,6 +143,7 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
 
   const editor: Editor = {
     get open() { return !panel.hidden; },
+    finish,
     toggle() {
       if (editor.open) return editor.close();
       terrain = terrainOf();
@@ -147,6 +159,7 @@ export function createEditor(viewer: Viewer, terrainOf: () => TerrainLayer | und
       onToggle();
     },
     close() {
+      void finish();
       panel.hidden = true;
       if (!terrain) return;
       terrain.photoOpacity = strengthBefore;

@@ -59,7 +59,7 @@ The address of an exported site follows what is on view, so copy it to share exa
 
 ### Adding aerial pictures later
 
-Press "Aerial pictures" in the demo while a map is open to add or remove them, or use `--with alps --pictures --out alps` on the command line. From code, use `addPictures` and `removePictures`.
+In the demo, choose "Add satellite photography" from the menu while a map is open, or use `--with alps --pictures --out alps` on the command line. From code, use `addPictures` and `removePictures`.
 
 **The published site shows where you were and when.** Photos are re-encoded without their metadata, but positions and times are in `terrain.json`.
 
@@ -101,6 +101,8 @@ const result = await buildTerrain([{ name, bytes }], sharpCodec);
 The options `streets`, `buildings`, `radius`, `maxZoom`, `areas` and `pictures` control size and detail like those of the command line.
 
 `files` maps paths to contents, as described in [the terrain format](../../docs/terrain-format.md). The page that shows them is in `@luminiferous/terrain/site/`; the command-line tool adds it for you.
+
+That page is a single `index.html`, which loads the latest `@luminiferous/view` from [jsDelivr](https://www.jsdelivr.com), so maps get improvements without being exported again. It needs an internet connection. To stay on one version, change `view@latest` in it to, for example, `view@0.1.0`; to do without the CDN, host the package's `cdn` folder yourself and put its address there.
 
 ## Data sources and credits
 

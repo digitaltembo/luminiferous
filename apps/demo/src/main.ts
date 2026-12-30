@@ -2,8 +2,6 @@ import { findNoise, reconstruct, removePoints, toColmap, toLum, toPly, type Reco
 import { addPictures, buildTerrainInWorker, mergeTerrains, removePictures, readTerrain, toZip, type TerrainExport, type TerrainStage } from '@luminiferous/terrain';
 import sitePage from '@luminiferous/terrain/site/index.html?raw';
 import siteHeaders from '@luminiferous/terrain/site/_headers?raw';
-import siteLicenses from '@luminiferous/terrain/site/LICENSES.txt?raw';
-import siteScript from '@luminiferous/terrain/site/app.js?url';
 import { createEditor } from './editor.ts';
 import { listHikes, syncHikes } from '../../../packages/terrain/page/hikes.ts';
 import { PhotoSceneLayer, PointCloudLayer, TerrainLayer, Viewer, type Layer } from '@luminiferous/view';
@@ -56,8 +54,14 @@ function show(layer: Layer) {
   element('probe').textContent = '';
   element('sparse-label').hidden = !scene || scene.clouds.length < 2;
   element('size-label').hidden = clouds.length === 0;
-  element('aerial').ariaPressed = String(terrain !== null && hasPictures(terrain));
-  for (const id of ['open', 'edit', 'add-hike', 'aerial']) element(id).hidden = address !== null;
+  const viewing = address !== null;
+  for (const id of ['menu-open', 'import', 'satellite', 'edit']) element(id).hidden = viewing;
+  // Maps have a menu. Where one can only look, it is just the list of hikes, if there are several.
+  element('open').hidden = viewing || terrain !== null;
+  element('menu').hidden = !terrain || (viewing && element('hikes').hidden);
+  element<HTMLDetailsElement>('menu').open = false;
+  element('menu-name').textContent = !viewing ? 'Menu' : terrain?.manifest.streets ? 'Trips' : 'Hikes';
+  if (terrain) labelSatellite(terrain);
   element('save').hidden = address !== null || (current === null && !terrain);
   for (const option of element<HTMLSelectElement>('save').options) option.hidden = option.value !== '' && (option.value === 'hike') !== Boolean(terrain);
   element<HTMLInputElement>('size').value = '0';
@@ -145,8 +149,10 @@ async function exportOf(layer: TerrainLayer): Promise<TerrainExport> {
 
 const hasPictures = ({ manifest }: TerrainLayer) => manifest.tiles.some((tile) => tile[5] >= 0);
 
+const labelSatellite = (terrain: TerrainLayer) => { element('satellite').textContent = hasPictures(terrain) ? 'Remove satellite photography' : 'Add satellite photography'; };
+
 /** Adds aerial pictures to the map on show or takes them away, without touching photos, corrections or the view. */
-async function toggleAerial(layer: TerrainLayer) {
+async function toggleSatellite(layer: TerrainLayer) {
   job?.abort();
   const controller = job = new AbortController(), adding = !hasPictures(layer);
   element('progress').hidden = false;
@@ -155,16 +161,16 @@ async function toggleAerial(layer: TerrainLayer) {
   try {
     const before = await exportOf(layer);
     const after = adding ? await addPictures(before, { signal: controller.signal, onProgress(done, total) {
-      element('stage-name').textContent = `Loading aerial pictures ${done}/${total}`;
+      element('stage-name').textContent = `Loading satellite photography ${done}/${total}`;
       element<HTMLProgressElement>('bar').value = done / total;
     } }) : removePictures(before);
     controller.signal.throwIfAborted();
     if (terrainLayer() !== layer) return;
     const { tiles, imageType } = after.manifest;
-    if (adding && !tiles.some((tile) => tile[5] >= 0)) throw new Error('There are no aerial pictures of this area.');
+    if (adding && !tiles.some((tile) => tile[5] >= 0)) throw new Error('There is no satellite photography of this area.');
     hike = { manifest: layer.manifest, files: after.files };
     layer.setTiles(tiles, imageType, async (path) => new Blob([after.files.get(path) as Uint8Array<ArrayBuffer>]));
-    element('aerial').ariaPressed = String(adding);
+    labelSatellite(layer);
     say(`The map is now ${([...after.files.values()].reduce((sum, bytes) => sum + bytes.length, 0) / 1e6).toFixed(0)} MB to save.`);
   } catch (error) {
     if ((error as Error).name === 'AbortError') return;
@@ -176,9 +182,11 @@ async function toggleAerial(layer: TerrainLayer) {
 }
 
 async function saveHike(layer: TerrainLayer) {
-  const { files } = await exportOf(layer);
-  const encoder = new TextEncoder(), script = new Uint8Array(await (await fetch(siteScript)).arrayBuffer());
-  download('hike.zip', toZip(new Map([...files, ['index.html', encoder.encode(sitePage)], ['app.js', script], ['_headers', encoder.encode(siteHeaders)], ['LICENSES.txt', encoder.encode(siteLicenses)]])));
+  await editor.finish();
+  const { files } = await exportOf(layer), encoder = new TextEncoder();
+  download('hike.zip', toZip(new Map([...files, ['index.html', encoder.encode(sitePage)], ['_headers', encoder.encode(siteHeaders)]])));
+  const corrected = layer.manifest.photos.filter((photo) => photo.directionFrom === 'manual').length;
+  say(`Saved ${layer.photoCount} photos${corrected ? `, ${corrected} corrected by hand` : ''}.`, 8);
 }
 
 async function rebuild(files: File[]) {
@@ -272,8 +280,10 @@ function choose(mode: Mode) {
 }
 element('choose-build').onclick = () => choose('build');
 element('choose-hike').onclick = () => choose('hike');
-element('aerial').onclick = () => { const terrain = terrainLayer(); if (terrain) void toggleAerial(terrain); };
-element('add-hike').onclick = () => choose('add-hike');
+const fromMenu = (id: string, act: () => void) => { element(id).onclick = () => { element<HTMLDetailsElement>('menu').open = false; act(); }; };
+fromMenu('menu-open', () => choose('auto'));
+fromMenu('import', () => choose('add-hike'));
+fromMenu('satellite', () => { const terrain = terrainLayer(); if (terrain) void toggleSatellite(terrain); });
 element('choose-view').onclick = () => choose('view');
 element('open').onclick = () => choose('auto');
 picker.onchange = () => { void open([...picker.files!], pickerMode); picker.value = ''; };
